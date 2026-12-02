@@ -1,7 +1,7 @@
 # State of the field, and the design of the first comparison
 
 Date: 2026-12-02. Issue: [#2](https://github.com/physical-edge-native/stokes/issues/2). Written by an AI assistant
-(Claude Code). **Status: outline only.** Scheduled runs fill in one section at a time, each as a pull request
+(Claude Code). **Status: outline; section 3.4 written.** Scheduled runs fill in one section at a time, each as a pull request
 linked to issue #2. Sources are cited only as far as they were checked; anything taken from memory, an abstract or
 a secondary source is marked *(not checked)*. Nothing here is a result: no experiment has been run.
 
@@ -33,7 +33,7 @@ For each: what it is, where it is claimed to help, what it costs, which publishe
 
 ## 3. State of the field
 
-To be written. Starting points, all *(not checked)*:
+Sections 3.1 to 3.3 are to be written; their starting points are all *(not checked)*:
 
 ### 3.1 Learned solvers on the whole domain
 
@@ -56,9 +56,30 @@ coarse spaces or learned preconditioners. This is the classical counterpart of a
 
 ### 3.4 Benchmarks for learned field solvers
 
-Suites such as PDEBench, PDEArena and The Well: which equations, grid sizes, metrics (error against rollout length is
-common), and what they leave out for stokes's question: cost on the accelerator side bounded by hardware, bytes
-exchanged between regions, model size per region, and learned and classical regions mixed.
+Checked on 2026-12-02 against the arXiv abstract pages [1]–[3] and, for [1] and [3], part of the HTML full text.
+Statements taken only from a summary of parts not read word for word are marked *(partly checked)*.
+
+| | PDEBench [1] | Gupta and Brandstetter [2] (code: PDEArena) | The Well [3] |
+|---|---|---|---|
+| Fields | 11 equations, 35 datasets, from 1D to 3D (for example 2D Darcy flow and shallow water on 128², 2D incompressible Navier–Stokes on 256², 3D compressible Navier–Stokes on 128³) | fluid problems in vorticity–stream function and velocity form | 16 datasets, 15 TB in all, among them acoustic scattering on 256², fluid dynamics, magnetohydrodynamics and biological systems |
+| Models compared | Fourier neural operator, U-Net, physics-informed network, a gradient-based inverse method | variants of Fourier neural operators, ResNets and U-Nets | Fourier neural operator, tensorised Fourier neural operator, U-Net, ConvNeXt U-Net *(partly checked)* |
+| Error metrics | RMSE, normalised RMSE, maximum error, RMSE of conserved quantities, RMSE on the boundary, RMSE in low, middle and high Fourier bands; RMSE against the number of rolled-out steps *(partly checked)* | not named in the abstract | variance-scaled RMSE, per field and per frequency band; losses averaged over rollout windows (steps 6–12 and 13–30) *(partly checked)* |
+| Cost | inference time against classical solvers (section not read) | "without major degradation of computational cost" (abstract) | efficiency named as a concern in the introduction; no cost metric found in the part read |
+
+The name PDEArena for [2] comes from its code repository (`microsoft/pdearena`), which the abstract calls "our PyTorch
+benchmark framework"; the paper's title does not use the name.
+
+**What these suites measure that stokes reuses.** Error against rollout length (PDEBench's per-step RMSE, The Well's
+rollout windows) is the established form of stokes's first metric, error against horizon; stokes should report one of
+their normalised errors next to its own so that results can be compared. PDEBench's error on the boundary is close to
+what matters at the interfaces between regions.
+
+**What they leave out for stokes's question** (as far as checked): all of them treat the model as one network over the
+whole grid. None of the parts read reports (a) accelerator-side operations and memory, or a hardware bound on them;
+(b) bytes exchanged between parts of the model, or between sensors and the model; (c) model size against the limits of a
+small device; (d) regions where a classical solver is used instead of the learned model; (e) sparse sensors as input
+(the inputs are full fields from simulations). These are the measurements stokes adds. Whether the sections not read
+(PDEBench's runtime comparison, The Well's appendix of metrics) cover (a) is to be checked.
 
 ### 3.5 Work already in PENA
 
@@ -132,4 +153,10 @@ To be written.
 
 ## References
 
-None checked yet.
+Checked as described in the section that cites them; access date 2026-12-02.
+
+1. M. Takamoto, T. Praditia, R. Leiteritz, et al. "PDEBench: An Extensive Benchmark for Scientific Machine Learning."
+   NeurIPS 2022, Track on Datasets and Benchmarks. arXiv:2210.07182.
+2. J. K. Gupta, J. Brandstetter. "Towards Multi-spatiotemporal-scale Generalized PDE Modeling." arXiv:2209.15616, 2022.
+3. R. Ohana, M. McCabe, L. Meyer, et al. "The Well: a Large-Scale Collection of Diverse Physics Simulations for Machine
+   Learning." NeurIPS 2024, Track on Datasets and Benchmarks. arXiv:2412.00568.
