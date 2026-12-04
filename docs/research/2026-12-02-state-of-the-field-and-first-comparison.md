@@ -128,7 +128,7 @@ Proposal, to be fixed by the maintainer in a design record before any experiment
 
 **Corrected on 2026-12-03.** The first version of this section used G1-P and G2-P as labels for the two fields (heat
 and waves). That was wrong: the names were fixed across the PENA repositories in pena-meta
-`decisions/2026-12-03-comparison-names.md`, and they name two questions, each asked with both fields:
+`decisions/2026-12-03-comparison-names-and-g2r.md`, and they name two questions, each asked with both fields:
 
 - **G1-P**: does splitting the prediction into per-region models that exchange values with their neighbours, with a
   small global model above them, lower what one central computer (and its GPU) must carry, at the same prediction
@@ -136,7 +136,7 @@ and waves). That was wrong: the names were fixed across the PENA repositories in
 - **G2-P**: does a classical solver with a small learned correction need less training and a smaller model than an
   all-learned model, at the same prediction error? Arms compared: the all-learned arms of G1-P; swarm with some regions
   replaced by a classical solver; and, proposed here, a classical solver on every region with a small learned
-  correction (an arm not in the first list of arms; see section 8).
+  correction (an arm not in the first list of arms; added on the coordinator's answer, see section 8).
 
 The finite-difference reference serves both.
 
@@ -163,13 +163,15 @@ match a hand count on a small grid exactly.
 
 Questions for the coordinator (level 1) or the maintainer (level 2), each with options and a recommendation.
 
-1. **Arm for G2-P** (choice within the decided scope; level 1). G2-P asks about "a classical solver with a small learned
-   correction", but the first list of arms has only "some regions replaced by a classical solver", where the classical
-   regions get no learned correction. Options: (a) keep the first list and answer G2-P with the replaced-regions arm
-   only; (b) add an arm "classical solver on every region with a small learned correction"; (c) both (b) and the
-   replaced-regions arm. Recommendation: (c), because (a) does not test a learned correction at all, and the
-   replaced-regions arm is still needed for the metric "share of regions where a classical solver is good enough".
-   Cost: one more arm to train and count.
+1. **Arm for G2-P** — *answered by the coordinator on 2026-12-03 (issue #2): option (c).* The first list of arms had
+   only "some regions replaced by a classical solver", where the classical regions get no learned correction, so it did
+   not test G2-P's "classical solver with a small learned correction". Both arms are kept:
+   - **classical solver on every region with a small learned correction**: tests G2-P itself;
+   - **some regions replaced by a classical solver** (no correction): gives the share of regions where a classical
+     solver is good enough on its own, the baseline the correction must beat.
+
+   Both are posed on the same task, with the same accuracy target and the same budget, and for each the model size and
+   the number of training steps are counted. Design only until 2027-02-21.
 
 More questions to be written.
 
