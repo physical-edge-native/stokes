@@ -1,7 +1,7 @@
 # State of the field, and the design of the first comparison
 
 Date: 2026-12-02. Issue: [#2](https://github.com/physical-edge-native/stokes/issues/2). Written by an AI assistant
-(Claude Code). **Status: outline; section 3.4 written.** Scheduled runs fill in one section at a time, each as a pull request
+(Claude Code). **Status: outline; section 3.4 written; comparison names corrected in section 6 (2026-12-03).** Scheduled runs fill in one section at a time, each as a pull request
 linked to issue #2. Sources are cited only as far as they were checked; anything taken from memory, an abstract or
 a secondary source is marked *(not checked)*. Nothing here is a result: no experiment has been run.
 
@@ -124,15 +124,28 @@ much smaller. This shapes arm 2.2.
 
 ## 6. Design of the first comparison (G1-P/G2-P)
 
-Proposal, to be fixed by the maintainer in a design record before any experiment. Working labels: **G1-P** for 2D
-heat with sources and **G2-P** for 2D waves (the labels' assignment is itself a proposal).
+Proposal, to be fixed by the maintainer in a design record before any experiment.
+
+**Corrected on 2026-12-03.** The first version of this section used G1-P and G2-P as labels for the two fields (heat
+and waves). That was wrong: the names were fixed across the PENA repositories in pena-meta
+`decisions/2026-12-03-comparison-names-and-g2r.md`, and they name two questions, each asked with both fields:
+
+- **G1-P**: does splitting the prediction into per-region models that exchange values with their neighbours, with a
+  small global model above them, lower what one central computer (and its GPU) must carry, at the same prediction
+  error? Arms compared: one global model; local swarm only; local swarm + small global model.
+- **G2-P**: does a classical solver with a small learned correction need less training and a smaller model than an
+  all-learned model, at the same prediction error? Arms compared: the all-learned arms of G1-P; swarm with some regions
+  replaced by a classical solver; and, proposed here, a classical solver on every region with a small learned
+  correction (an arm not in the first list of arms; added on the coordinator's answer, see section 8).
+
+The finite-difference reference serves both.
 
 | | Proposed |
 |---|---|
-| Fields | 2D heat with sources (G1-P); 2D waves (G2-P) |
+| Fields | 2D heat with sources; 2D waves (both used in G1-P and G2-P) |
 | Grids | 128 × 128 and 256 × 256 |
 | Regions | 16 × 16 and 32 × 32 points (8 × 8 or 4 × 4 regions on 128², 16 × 16 or 8 × 8 regions on 256²) |
-| Arms | one global model; local swarm only; local swarm + small global model; swarm with some regions replaced by a classical solver; reference finite differences |
+| Arms | one global model; local swarm only; local swarm + small global model; swarm with some regions replaced by a classical solver; classical solver with a small learned correction (proposed, G2-P); reference finite differences |
 | Budget held equal | training data, training compute, sensors, number of parameters in total (to be decided: total or per arm) |
 | Hardware | CPU only; a small version of each arm runs in CI |
 
@@ -149,7 +162,18 @@ match a hand count on a small grid exactly.
 ## 8. Open questions
 
 Questions for the coordinator (level 1) or the maintainer (level 2), each with options and a recommendation.
-To be written.
+
+1. **Arm for G2-P** — *answered by the coordinator on 2026-12-03 (issue #2): option (c).* The first list of arms had
+   only "some regions replaced by a classical solver", where the classical regions get no learned correction, so it did
+   not test G2-P's "classical solver with a small learned correction". Both arms are kept:
+   - **classical solver on every region with a small learned correction**: tests G2-P itself;
+   - **some regions replaced by a classical solver** (no correction): gives the share of regions where a classical
+     solver is good enough on its own, the baseline the correction must beat.
+
+   Both are posed on the same task, with the same accuracy target and the same budget, and for each the model size and
+   the number of training steps are counted. Design only until 2027-02-21.
+
+More questions to be written.
 
 ## References
 
