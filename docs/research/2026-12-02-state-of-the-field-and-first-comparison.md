@@ -1,7 +1,7 @@
 # State of the field, and the design of the first comparison
 
 Date: 2026-12-02. Issue: [#2](https://github.com/physical-edge-native/stokes/issues/2). Written by an AI assistant
-(Claude Code). **Status: outline; section 3.4 written; comparison names corrected in section 6 (2026-12-03).** Scheduled runs fill in one section at a time, each as a pull request
+(Claude Code). **Status: outline; sections 3.3 and 3.4 written; comparison names corrected in section 6 (2026-12-03).** Scheduled runs fill in one section at a time, each as a pull request
 linked to issue #2. Sources are cited only as far as they were checked; anything taken from memory, an abstract or
 a secondary source is marked *(not checked)*. Nothing here is a result: no experiment has been run.
 
@@ -33,7 +33,7 @@ For each: what it is, where it is claimed to help, what it costs, which publishe
 
 ## 3. State of the field
 
-Sections 3.1 to 3.3 are to be written; their starting points are all *(not checked)*:
+Sections 3.1 and 3.2 are to be written; their starting points are all *(not checked)*. Sections 3.3 and 3.4 are written.
 
 ### 3.1 Learned solvers on the whole domain
 
@@ -50,9 +50,47 @@ subdomains.
 
 ### 3.3 Coarse spaces in classical domain decomposition
 
-Why one-level Schwarz methods slow down as the number of subdomains grows (information moves one subdomain per
-iteration) and how a coarse space fixes it (two-level methods, spectral coarse spaces such as GenEO), and learned
-coarse spaces or learned preconditioners. This is the classical counterpart of arm 2.3 and gives the expected scaling.
+Sources [4]–[7] were checked on 2026-12-05 against their arXiv abstract pages only (title, authors, date, abstract);
+their full texts were not read. The textbook background in the first paragraph could not be checked in this run (the
+publisher's page could not be reached) and is marked accordingly.
+
+**Background** *(not checked)*. In a one-level Schwarz method each subdomain solves its own problem and exchanges values
+only with its neighbours, so information crosses one subdomain per iteration; for problems where every point depends on
+every other (elliptic problems, or implicit time steps), the number of iterations then grows with the number of
+subdomains across the domain. A two-level method adds a **coarse space**: a small global problem, with a few unknowns
+per subdomain, solved once per iteration, that carries information across the whole domain at once. Spectral coarse
+spaces (for example GenEO) choose those unknowns from local generalized eigenvalue problems so that convergence also
+stays robust for strongly varying coefficients.
+
+**What the checked sources add.**
+
+- Coarse spaces built from local generalized eigenvalue problems make overlapping Schwarz methods robust to high
+  coefficient contrast, but building them "can account for a significant part of the overall computing time" [4].
+  Recent work replaces that set-up step with neural networks that predict the coarse basis functions: regression and
+  classification networks for an adaptive coarse space, transferred without retraining to other equations [4]; a graph
+  neural network on the system-matrix graph, with a condition-number bound in terms of the distance between learned and
+  target coarse spaces [5]; a neural generator trained on smoothed errors, reported to reach iteration counts
+  comparable to GenEO spaces on a test grid with about 264 times as many unknowns as the training grid [6].
+- In learned solvers built on domain decomposition, a coarse correction is also being tried: finite-basis
+  physics-informed networks trained with Schwarz-like additive, multiplicative and hybrid iterations, with "a
+  preliminary implementation of coarse space correction" [7] (section 3.2 covers these solvers).
+
+**What this means for stokes** (derived here, to be checked against the full texts and in the design record):
+
+1. All of [4]–[6] use the coarse space to speed up an *iterative solve*; the learned part predicts the coarse space,
+   not the field. In stokes's arm 2.3 the small global model would play the role of the coarse space directly, as a
+   correction to the field predicted by the local models. No checked source yet evaluates that arrangement for field
+   prediction; section 3.2 will look for one.
+2. With an explicit time step (Dyne's heat and wave solvers), information moves one grid cell per step, so neighbour-only
+   exchange is enough for each step, and a coarse level brings nothing for the step itself. A coarse level matters when a
+   model predicts **far ahead in one step**: the region that influences a point grows with the horizon, and once it is
+   larger than a region plus its neighbours, a local model cannot see it. This gives a testable expectation for G1-P:
+   the local swarm alone should lose accuracy against the global model beyond a horizon set by region size and the
+   speed of the physics (sooner for waves than for heat), and the small global model should recover part of it. This is
+   the same limit as Dyne's network speed limit (section 3.5), seen from the model's side.
+3. The classical result also suggests what to count: the coarse level costs a global exchange each step (bytes from
+   every region to the global model and back) and a small global computation. Both belong in stokes's metrics for
+   arm 2.3.
 
 ### 3.4 Benchmarks for learned field solvers
 
@@ -177,10 +215,18 @@ More questions to be written.
 
 ## References
 
-Checked as described in the section that cites them; access date 2026-12-02.
+Checked as described in the section that cites them; access dates 2026-12-02 ([1]–[3]) and 2026-12-05 ([4]–[7]).
 
 1. M. Takamoto, T. Praditia, R. Leiteritz, et al. "PDEBench: An Extensive Benchmark for Scientific Machine Learning."
    NeurIPS 2022, Track on Datasets and Benchmarks. arXiv:2210.07182.
 2. J. K. Gupta, J. Brandstetter. "Towards Multi-spatiotemporal-scale Generalized PDE Modeling." arXiv:2209.15616, 2022.
 3. R. Ohana, M. McCabe, L. Meyer, et al. "The Well: a Large-Scale Collection of Diverse Physics Simulations for Machine
    Learning." NeurIPS 2024, Track on Datasets and Benchmarks. arXiv:2412.00568.
+4. A. Klawonn, M. Lanser, J. Weber-Hamacher. "Learning Adaptive Coarse Spaces Using Transferable Neural Network Models
+   for Linear and Nonlinear Overlapping Domain Decomposition Methods." arXiv:2607.06261, 2026.
+5. Y. Liu, T. S. A. Yeung, E. T. Chung, S. See. "Graph-Based Meshfree Multi-scale Coarse Space Approximation for
+   Two-Level Schwarz Methods." arXiv:2603.26149, 2026.
+6. C. Bao, C. Cui, R. Li. "Learning Coarse Spaces for Two-Grid Methods from Smoothed Errors with Applications to
+   High-Contrast Porous Media Flow." arXiv:2611.05837, 2026.
+7. V. Dolean, A. Heinlein, S. Mishra, B. Moseley. "Finite basis physics-informed neural networks as a Schwarz domain
+   decomposition method." arXiv:2211.05560, 2022.
