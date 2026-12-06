@@ -1,7 +1,7 @@
 # State of the field, and the design of the first comparison
 
 Date: 2026-12-02. Issue: [#2](https://github.com/physical-edge-native/stokes/issues/2). Written by an AI assistant
-(Claude Code). **Status: outline; sections 3.3 and 3.4 written; comparison names corrected in section 6 (2026-12-03).** Scheduled runs fill in one section at a time, each as a pull request
+(Claude Code). **Status: outline; sections 3.2 to 3.4 written; comparison names corrected in section 6 (2026-12-03).** Scheduled runs fill in one section at a time, each as a pull request
 linked to issue #2. Sources are cited only as far as they were checked; anything taken from memory, an abstract or
 a secondary source is marked *(not checked)*. Nothing here is a result: no experiment has been run.
 
@@ -33,7 +33,7 @@ For each: what it is, where it is claimed to help, what it costs, which publishe
 
 ## 3. State of the field
 
-Sections 3.1 and 3.2 are to be written; their starting points are all *(not checked)*. Sections 3.3 and 3.4 are written.
+Section 3.1 is to be written; its starting points are *(not checked)*. Sections 3.2 to 3.4 are written.
 
 ### 3.1 Learned solvers on the whole domain
 
@@ -43,10 +43,47 @@ size; how far information travels per layer, compared with how far the physics t
 
 ### 3.2 Domain-decomposed learned solvers
 
-Physics-informed networks per subdomain (XPINNs, finite-basis PINNs), learned subdomain surrogates combined by
-Schwarz iterations, and learned models that are trained on one patch size and tiled over larger domains. Questions:
-what is exchanged between subdomains and how often; whether a coarse level is used; how error grows with the number of
-subdomains.
+Sources [7]–[13] were checked on 2026-12-06 against their arXiv abstract pages only (title, authors, date, abstract);
+their full texts were not read. Statements below go no further than the abstracts.
+
+Two families split a learned solver over subdomains, and they answer different tasks:
+
+**(a) One network per subdomain, trained for one problem** (physics-informed networks). Extended PINNs (XPINNs) and
+finite-basis PINNs (FBPINNs) place a separate network on each subdomain; FBPINNs learn basis functions on small,
+overlapping subdomains, use "many smaller neural networks in a parallel divide-and-conquer approach", and report better
+accuracy and lower cost than a single PINN on large and multi-scale problems [8]. FBPINNs can be trained with Schwarz-like
+additive, multiplicative and hybrid iterations, with a preliminary coarse correction [7]. The splitting has a cost:
+for XPINNs, decomposition makes each part simpler to learn but leaves "less training data ... in each subdomain", so
+the split can generalise better, similarly or worse than one network depending on the equation [9]. D3M couples
+subdomain networks through a variational formulation and proves convergence of the approximation [10]. All of these
+solve one boundary value problem per training run; they are not predictors that take sensor readings and run forward.
+
+**(b) One small model trained on a patch and tiled over a larger domain.** Mosaic Flows trains one network on a small
+square domain for arbitrary boundary conditions and assembles its predictions iteratively on domains up to 1200
+(Laplace) and 12 (Navier–Stokes) times larger than the training domain, without retraining [11]. The Latent Space Element
+Method tiles a learned latent surrogate of a patch, couples neighbouring elements "through learned directional
+interaction terms in latent space, avoiding Schwarz iterations", and blends overlapping predictions into a global field;
+it is shown on 1D Burgers and Korteweg–de Vries equations only [12].
+
+**A whole-domain model with a local and a global part.** LGNO combines a global Fourier branch for large-scale smooth
+dynamics with a local multiresolution branch for sharp features in one network on one machine, and reports lower
+errors than Fourier neural operators with matched parameter counts on 1D and 2D conservation laws [13]. It is a single
+model, not a split one, but its split of roles (global for large scales, local for local features) is the same split as
+stokes's arm 2.3.
+
+**What this means for stokes** (derived here, to be checked against the full texts and in the design record):
+
+1. Family (b) is the closest to stokes's local swarm: one model per region type, reused on every region, exchanging only
+   with neighbours. A **model shared by all regions** also answers the size question of section 5: what a device must
+   hold is one small model, not one per region. Whether a shared model or per-region models are compared is a design
+   choice for the first comparison (section 8).
+2. The XPINN trade-off [9] (less data per part) applies to per-region models trained separately, and should be measured:
+   training data per region is part of the budget held equal in section 6.
+3. None of the checked works in this section has a small global model that corrects locally predicted fields from
+   sensor readings, or counts accelerator-side cost, bytes exchanged, or model size against a small device. Together
+   with section 3.3, this leaves arm 2.3 and stokes's cost metrics without a checked precedent so far.
+4. The tiled models are shown on 1D problems [12] or on steady boundary value problems [11]; their behaviour over long
+   forecasts on 2D heat and waves is not shown in what was checked.
 
 ### 3.3 Coarse spaces in classical domain decomposition
 
@@ -211,11 +248,18 @@ Questions for the coordinator (level 1) or the maintainer (level 2), each with o
    Both are posed on the same task, with the same accuracy target and the same budget, and for each the model size and
    the number of training steps are counted. Design only until 2027-02-21.
 
+2. **One model shared by all regions, or one model per region, in the local swarm** (choice within the decided scope;
+   level 1). Options: (a) shared model only; (b) per-region models only; (c) shared model as the main swarm arm, and
+   per-region models as a variant where the budget allows. Recommendation: (c). A shared model is what a small device
+   can hold (section 3.2, item 1) and gets all regions' data for training; per-region models show the cost named in [9]
+   (less data per part) and are what a swarm of different devices may end up with. Cost of (c): one more variant to
+   train and count.
+
 More questions to be written.
 
 ## References
 
-Checked as described in the section that cites them; access dates 2026-12-02 ([1]–[3]) and 2026-12-05 ([4]–[7]).
+Checked as described in the section that cites them; access dates 2026-12-02 ([1]–[3]) and 2026-12-05 ([4]–[7]) and 2026-12-06 ([8]–[13]; [7] rechecked).
 
 1. M. Takamoto, T. Praditia, R. Leiteritz, et al. "PDEBench: An Extensive Benchmark for Scientific Machine Learning."
    NeurIPS 2022, Track on Datasets and Benchmarks. arXiv:2210.07182.
@@ -230,3 +274,15 @@ Checked as described in the section that cites them; access dates 2026-12-02 ([1
    High-Contrast Porous Media Flow." arXiv:2611.05837, 2026.
 7. V. Dolean, A. Heinlein, S. Mishra, B. Moseley. "Finite basis physics-informed neural networks as a Schwarz domain
    decomposition method." arXiv:2211.05560, 2022.
+8. B. Moseley, A. Markham, T. Nissen-Meyer. "Finite Basis Physics-Informed Neural Networks (FBPINNs): a scalable domain
+   decomposition approach for solving differential equations." DOI 10.1007/s10444-023-10065-9 (journal not read).
+   arXiv:2107.07871, 2021.
+9. Z. Hu, A. D. Jagtap, G. E. Karniadakis, K. Kawaguchi. "When Do Extended Physics-Informed Neural Networks (XPINNs)
+   Improve Generalization?" SIAM Journal on Scientific Computing 44(5), 2022. arXiv:2109.09444.
+10. K. Li, K. Tang, T. Wu, Q. Liao. "D3M: A deep domain decomposition method for partial differential equations."
+    IEEE Access 8, 2019. arXiv:1909.12236.
+11. H. Wang, R. Planas, A. Chandramowlishwaran, R. Bostanabad. "Mosaic Flows: A Transferable Deep Learning Framework
+    for Solving PDEs on Unseen Domains." DOI 10.1016/j.cma.2021.114424 (journal not read). arXiv:2104.10873, 2021.
+12. S. W. Chung, Y. Choi, C. Miller, H. K. Springer, K. T. Sullivan. "Latent Space Element Method." arXiv:2601.01741, 2026.
+13. H. Wang, C.-W. Shu, Q. Tang. "LGNO: A Local-Global Neural Operator for Hyperbolic Conservation Laws."
+    arXiv:2606.18221, 2026.
