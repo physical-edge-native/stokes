@@ -1,7 +1,7 @@
 # State of the field, and the design of the first comparison
 
 Date: 2026-12-02. Issue: [#2](https://github.com/physical-edge-native/stokes/issues/2). Written by an AI assistant
-(Claude Code). **Status: outline; sections 3.2 to 3.4 written; comparison names corrected in section 6 (2026-12-03).** Scheduled runs fill in one section at a time, each as a pull request
+(Claude Code). **Status: outline; sections 3.1 to 3.4 written; comparison names corrected in section 6 (2026-12-03).** Scheduled runs fill in one section at a time, each as a pull request
 linked to issue #2. Sources are cited only as far as they were checked; anything taken from memory, an abstract or
 a secondary source is marked *(not checked)*. Nothing here is a result: no experiment has been run.
 
@@ -33,13 +33,42 @@ For each: what it is, where it is claimed to help, what it costs, which publishe
 
 ## 3. State of the field
 
-Section 3.1 is to be written; its starting points are *(not checked)*. Sections 3.2 to 3.4 are written.
+Sections 3.1 to 3.4 are written; section 3.5 records what PENA's Dyne already has.
 
 ### 3.1 Learned solvers on the whole domain
 
-Neural operators (Fourier neural operator, DeepONet), mesh- and graph-based networks (MeshGraphNets) and their
-multiscale variants (message passing on a hierarchy of coarser graphs). Questions: how their cost grows with grid
-size; how far information travels per layer, compared with how far the physics travels per step.
+Sources [14]–[17] were checked on 2026-12-07 against their arXiv abstract pages only (title, authors, date, abstract);
+their full texts were not read. Statements below go no further than the abstracts, except where marked as derived.
+
+- **Fourier neural operator** [14]: parameterises the integral kernel "directly in Fourier space" and learns a map
+  between function spaces; shown on Burgers' equation, Darcy flow and Navier–Stokes, reported "up to three orders of
+  magnitude faster" than traditional solvers.
+- **DeepONet** [15]: a branch network encodes the input function "at a fixed number of sensors" and a trunk network
+  encodes where the output is wanted; the paper derives how the approximation error depends on the number of sensors.
+- **MeshGraphNets** [16]: a graph neural network that passes messages on the simulation mesh, reported 1–2 orders of
+  magnitude faster than the simulator it was trained on.
+- **MultiScale MeshGraphNets** [17]: message passing becomes a bottleneck at high resolution, "as equally distant points
+  in space become further apart in graph space"; passing messages on a fine and a coarse resolution improves accuracy
+  "while requiring less computational resources".
+
+**What this means for stokes** (derived here, to be checked against the full texts and in the design record):
+
+1. **Where each model looks.** A Fourier layer mixes every point with every other point in one layer, so the model needs
+   the whole field in one place: it is a natural form of arm 2.1 (one global model), and it cannot be split over regions
+   without exchanging the whole field. A message-passing network with `L` layers sees only `L` neighbours away; its reach
+   per prediction is fixed by its depth, which is the same limit as the local swarm's (section 3.3, item 2). The
+   bottleneck reported in [17] and its fix with a coarse level are the same pattern as one-level and two-level Schwarz
+   methods (section 3.3), inside one model.
+2. **A control for the comparison.** A message-passing model with `L` layers could be run either on one machine or split
+   over regions, each region receiving `L` cells of border from its neighbours per prediction; the predictions would be
+   the same and only the placement, the bytes exchanged and the cost per device would change. Running one such model
+   both ways would separate the effect of the *architecture* from the effect of *where it runs*. Proposed as an
+   addition to the arms in section 8, question 3.
+3. **Sparse sensors.** DeepONet's branch network takes values at fixed sensor positions [15], which matches stokes's
+   input (sensors spread in a space) better than the full-field inputs of the benchmarks in section 3.4; its error
+   against the number of sensors is a reference for how stokes reports sensor density.
+4. Cost claims in [14] and [16] are speed-ups against their training simulators, not operation or memory counts; stokes's
+   counted operations and roofline bounds (section 5) are not in what was checked.
 
 ### 3.2 Domain-decomposed learned solvers
 
@@ -163,7 +192,9 @@ From Dyne (checked in the Dyne repository on 2026-12-02):
 - Classical solver components for 2D heat and 2D waves, and a learned component that runs a small multilayer
   perceptron per region (`crates/heat2d-mlp-actor`, `crates/mlp-core`).
 - Model size limits of `mlp-core`: at most 8192 parameters (2048 in the reduced build for microcontrollers), 16
-  layers, 256 values per layer, and 1024 (reduced: 256) input and output values.
+  layers, 256 values per layer, and 1024 (reduced: 256) input and output values. Activation functions in the model
+  file (`.dynm`, version 1): codes 0–5, ELU and LeakyReLU added on 2026-12-03, plus an optional clip of the output
+  (pena-meta `contracts.md`, checked 2026-12-07).
 - An error bound for mixing learned and classical regions (Dyne issue 197): for the explicit 2D heat scheme with
   `r ≤ 1/4`, with learned and classical regions in any arrangement of rectangular blocks, if each learned step differs
   from the exact step by at most `δ`, the error after `n` steps is at most the initial error plus `n·δ`.
@@ -255,11 +286,24 @@ Questions for the coordinator (level 1) or the maintainer (level 2), each with o
    (less data per part) and are what a swarm of different devices may end up with. Cost of (c): one more variant to
    train and count.
 
+   *Answered by the coordinator on 2026-12-07 (issue #2): option (c).* The shared model is the main swarm arm in G1-P
+   and G2-P; per-region models are one variant. For a fair count, the variant gets the same total training budget
+   (steps or samples summed over regions) as the shared model; both the size per device and the total size over all
+   regions are reported; and the design record states whether the per-region models start from the shared model or from
+   scratch. If the budget runs short, the variant is dropped before any arm of the main list.
+
+3. **The same model run whole and split, as a control** (choice within the decided scope; level 1). Section 3.1,
+   item 2. Options: (a) no control; (b) add one message-passing model run on one machine and split over regions, with
+   identical predictions, counting only placement, bytes and per-device cost. Recommendation: (b), because without it a
+   difference between arms 2.1 and 2.2 mixes the effect of the architecture with the effect of where it runs. Cost: one
+   more model to train (the split run reuses it), and a check that the split predictions equal the whole ones bit for
+   bit, as Dyne checks its solvers.
+
 More questions to be written.
 
 ## References
 
-Checked as described in the section that cites them; access dates 2026-12-02 ([1]–[3]) and 2026-12-05 ([4]–[7]) and 2026-12-06 ([8]–[13]; [7] rechecked).
+Checked as described in the section that cites them; access dates 2026-12-02 ([1]–[3]), 2026-12-05 ([4]–[7]), 2026-12-06 ([8]–[13]; [7] rechecked) and 2026-12-07 ([14]–[17]).
 
 1. M. Takamoto, T. Praditia, R. Leiteritz, et al. "PDEBench: An Extensive Benchmark for Scientific Machine Learning."
    NeurIPS 2022, Track on Datasets and Benchmarks. arXiv:2210.07182.
@@ -286,3 +330,12 @@ Checked as described in the section that cites them; access dates 2026-12-02 ([1
 12. S. W. Chung, Y. Choi, C. Miller, H. K. Springer, K. T. Sullivan. "Latent Space Element Method." arXiv:2601.01741, 2026.
 13. H. Wang, C.-W. Shu, Q. Tang. "LGNO: A Local-Global Neural Operator for Hyperbolic Conservation Laws."
     arXiv:2606.18221, 2026.
+14. Z. Li, N. Kovachki, K. Azizzadenesheli, B. Liu, K. Bhattacharya, A. Stuart, et al. "Fourier Neural Operator for
+    Parametric Partial Differential Equations." arXiv:2010.08895, 2020.
+15. L. Lu, P. Jin, G. E. Karniadakis. "DeepONet: Learning nonlinear operators for identifying differential equations
+    based on the universal approximation theorem of operators." DOI 10.1038/s42256-021-00302-5 (journal not read).
+    arXiv:1910.03193, 2019.
+16. T. Pfaff, M. Fortunato, A. Sanchez-Gonzalez, P. W. Battaglia. "Learning Mesh-Based Simulation with Graph Networks."
+    ICLR 2021. arXiv:2010.03409.
+17. M. Fortunato, T. Pfaff, P. Wirnsberger, A. Pritzel, P. Battaglia. "MultiScale MeshGraphNets." 2nd AI4Science
+    Workshop at ICML 2022. arXiv:2210.00612.

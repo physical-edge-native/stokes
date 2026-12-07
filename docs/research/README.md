@@ -5,4 +5,4 @@ sensors gains and loses. Written with an AI assistant. Until 2027-02-21 stokes h
 
 | Note | What it covers |
 |---|---|
-| [2026-12-02-state-of-the-field-and-first-comparison.md](2026-12-02-state-of-the-field-and-first-comparison.md) | Outline, with the sections on domain-decomposed learned solvers, coarse spaces and existing benchmarks written: domain-decomposed and multiscale learned solvers, coarse spaces, benchmarks; design of the first comparison (2D heat and 2D waves) and proposed metrics. Issue [#2](https://github.com/physical-edge-native/stokes/issues/2) |
+| [2026-12-02-state-of-the-field-and-first-comparison.md](2026-12-02-state-of-the-field-and-first-comparison.md) | Outline, with the state of the field (sections 3.1 to 3.4) written: domain-decomposed and multiscale learned solvers, coarse spaces, benchmarks; design of the first comparison (2D heat and 2D waves) and proposed metrics. Issue [#2](https://github.com/physical-edge-native/stokes/issues/2) |
