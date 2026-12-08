@@ -1,7 +1,7 @@
 # State of the field, and the design of the first comparison
 
 Date: 2026-12-02. Issue: [#2](https://github.com/physical-edge-native/stokes/issues/2). Written by an AI assistant
-(Claude Code). **Status: outline; sections 3.1 to 3.4 written; comparison names corrected in section 6 (2026-12-03).** Scheduled runs fill in one section at a time, each as a pull request
+(Claude Code). **Status: outline; sections 3.1 to 3.4 and proposed metric definitions (section 5) written; comparison names corrected in section 6 (2026-12-03).** Scheduled runs fill in one section at a time, each as a pull request
 linked to issue #2. Sources are cited only as far as they were checked; anything taken from memory, an abstract or
 a secondary source is marked *(not checked)*. Nothing here is a result: no experiment has been run.
 
@@ -211,17 +211,57 @@ From Dyne (checked in the Dyne repository on 2026-12-02):
 
 ## 5. Metrics
 
-Definitions to be written; each with unit, how it is computed, and which arm it is expected to favour or penalise.
+Proposed definitions, written on 2026-12-08 for the maintainer to fix in the design record before any experiment.
+They are derived here and cite no outside source except where stated; numbers in them (horizons, thresholds, hardware
+parameters) are placeholders until fixed. Notation: the field `u` on an `N × N` grid, reference time step `Δt` of the
+finite-difference reference, a prediction made at time `t` from the information available at `t` (sensor readings up
+to `t`, and the model's own state), and its value `û(t + kΔt)` at horizon `k`.
 
-1. **Prediction error against horizon**: error at 1, 10, 100, ... steps ahead, against the finite-difference
-   reference (numerical error) and, where noise is added, against the noise-free field (estimation error). Always say
-   which one.
-2. **Accelerator-side operations and memory**: multiply-adds and bytes moved, counted exactly on a CPU, then turned
-   into a lower bound on time with a roofline model (time ≥ max(operations ÷ peak rate, bytes ÷ memory bandwidth))
-   for stated hardware parameters. Not a measurement of any real GPU.
-3. **Local model size against Dyne's microcontroller limits** (section 3.5).
-4. **Share of regions where a classical solver is good enough**, for a stated error threshold.
-5. **Bytes exchanged per step**: between regions, and between regions and the global model.
+1. **Prediction error against horizon.**
+   - *Numerical error* (against the finite-difference reference on the same grid, sources and boundary):
+     `e_num(k) = ‖û(t+kΔt) − u_FD(t+kΔt)‖₂ / ‖u_FD(t+kΔt) − mean(u_FD(t+kΔt))‖₂`, averaged over test start times `t`.
+     The denominator subtracts the mean because a heat field with a large uniform offset would otherwise make any error
+     look small; this is the same idea as the variance-scaled error of [3] *(partly checked)*. The maximum pointwise
+     error is reported next to it.
+   - *Estimation error* (against the noise-free field), only in runs where sensor noise is added; same formula with the
+     noise-free field in place of `u_FD`. Every table says which of the two it shows.
+   - Horizons: `k ∈ {1, 4, 16, 64, 256}` reference steps (placeholder). Reported as curves of error against `k`, and
+     as the **horizon at which the error first exceeds a threshold `ε`** (`ε` to be fixed by the maintainer), which
+     turns the curve into one number per arm.
+   - For comparison with published work, PDEBench's normalised RMSE [1] is reported as well.
+2. **Accelerator-side operations and memory, with a roofline bound.**
+   - Counted per prediction, on a CPU, for the part of each arm that would run on a central computer: the whole model
+     for arm 2.1, the small global model for arm 2.3, nothing for arm 2.2. The part on the devices is counted the same
+     way, per device, and reported separately (metric 3).
+   - *Operations* `W`: multiply-adds, counted layer by layer from the model's shapes and cross-checked by a counter in
+     the forward pass on a small grid (the two must agree exactly). Floating-point operations are `2W`.
+   - *Memory*: parameters in bytes, and the largest set of values alive at once during one prediction (peak activation
+     memory), at the stated precision.
+   - *Bytes moved* `Q`: a lower bound, every parameter, input and output read or written once per prediction.
+   - *Roofline bound* on the time of one prediction: `T ≥ max(2W / P, Q / B)`, with `P` the peak arithmetic rate and
+     `B` the memory bandwidth of a stated device; `2W / Q` (arithmetic intensity) says which term binds. `P` and `B`
+     are parameters taken from published specifications for two or three reference devices, fixed in the design record;
+     this is a bound, not a measurement of any GPU.
+3. **Local model size against Dyne's microcontroller limits.** For the model that one device holds: number of
+   parameters, widest layer, number of input and output values, and layers, each compared with `mlp-core`'s limits
+   (section 3.5; reduced build: 2048 parameters, 256 input and output values; 256 values per layer; 16 layers), as
+   "fits" or "exceeds by a factor". Bytes of parameters at the precision of the model file. For per-region models
+   (section 8, question 2): size per device and total over all regions.
+4. **Share of regions where a classical solver is good enough.** For a given threshold `ε` and horizon `k`: the share of
+   regions in which replacing the learned model by the finite-difference solver keeps `e_num(k) ≤ ε` over the test set.
+   The rule that chooses those regions is part of the result and is fixed in advance: either (a) fixed by the scenario
+   (for example regions without sources), or (b) an indicator computed online (for example how fast the field changes
+   in the region over the last steps, against a fixed threshold). The classical solver's own cost is counted with
+   metric 2: an explicit scheme needs several steps per prediction step when the prediction step exceeds its stability
+   limit (`r ≤ 1/4` for 2D heat, Courant number `≤ 1/√2` for 2D waves; section 4).
+5. **Bytes exchanged per prediction step.** Counted from the arm's data flow, at the stated precision:
+   - between neighbouring regions: for a border `w` cells wide (a model with reach `w`, section 3.1, item 2), a square
+     region of side `n` sends at most `4nw` values per step to its four neighbours (plus corners if the model needs
+     them). Example: `n = 16`, `w = 1`, 8-byte values: 512 bytes per region per step;
+   - between regions and the global model (arm 2.3): the coarse summary sent up and the correction sent back;
+   - from sensors to the model that reads them, in every arm (for arm 2.1 all sensors go to one place).
+   Reported as the total per step and the largest amount any one device sends or receives, which is what a slow radio
+   limits (Dyne's network limit, section 3.5).
 
 A first observation to check: a dense model that maps a whole 16 × 16 region (256 values plus a one-cell border of 64)
 to its next state needs about 320 × 256 ≈ 82 000 weights, far above `mlp-core`'s limits. Local models within the
@@ -298,6 +338,15 @@ Questions for the coordinator (level 1) or the maintainer (level 2), each with o
    difference between arms 2.1 and 2.2 mixes the effect of the architecture with the effect of where it runs. Cost: one
    more model to train (the split run reuses it), and a check that the split predictions equal the whole ones bit for
    bit, as Dyne checks its solvers.
+
+   *Answered by the coordinator on 2026-12-08 (issue #2): option (b).* Conditions for the control:
+   - Bit-for-bit equality of the split and whole predictions holds only if every grid point's arithmetic is done in
+     the same order in both runs: the same reductions, the same order of summing over neighbours, the same precision.
+     The design record states how the implementation guarantees this.
+   - If it cannot be guaranteed (for example, a library kernel that sums in a different order per batch), a tolerance
+     is fixed in advance and the record says why bit-for-bit equality was not possible.
+   - The control reports bytes exchanged per prediction and cost per device for both placements, the only quantities it
+     is meant to change.
 
 More questions to be written.
 
