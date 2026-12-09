@@ -1,7 +1,7 @@
 # State of the field, and the design of the first comparison
 
 Date: 2026-12-02. Issue: [#2](https://github.com/physical-edge-native/stokes/issues/2). Written by an AI assistant
-(Claude Code). **Status: outline; sections 3.1 to 3.4 and proposed metric definitions (section 5) written; comparison names corrected in section 6 (2026-12-03).** Scheduled runs fill in one section at a time, each as a pull request
+(Claude Code). **Status: outline; sections 3.1 to 3.4, proposed metric definitions (section 5) and proposed set-up (section 6.1) written; comparison names corrected in section 6 (2026-12-03).** Scheduled runs fill in one section at a time, each as a pull request
 linked to issue #2. Sources are cited only as far as they were checked; anything taken from memory, an abstract or
 a secondary source is marked *(not checked)*. Nothing here is a result: no experiment has been run.
 
@@ -207,7 +207,7 @@ From Dyne (checked in the Dyne repository on 2026-12-02):
   so some regions change fast and others slowly.
 - **2D waves**: explicit second-order scheme, stable up to Courant number `1/√2` on an unbounded grid.
   Waves cross regions quickly, so they stress neighbour-only exchange more than heat.
-- Sensors: a sparse subset of grid points, the same for every arm. Placement and noise to be fixed in the design record.
+- Sensors: a sparse subset of grid points, the same for every arm. Proposed placement and noise in section 6.1.
 
 ## 5. Metrics
 
@@ -292,11 +292,65 @@ The finite-difference reference serves both.
 | Grids | 128 × 128 and 256 × 256 |
 | Regions | 16 × 16 and 32 × 32 points (8 × 8 or 4 × 4 regions on 128², 16 × 16 or 8 × 8 regions on 256²) |
 | Arms | one global model; local swarm only; local swarm + small global model; swarm with some regions replaced by a classical solver; classical solver with a small learned correction (proposed, G2-P); reference finite differences |
-| Budget held equal | training data, training compute, sensors, number of parameters in total (to be decided: total or per arm) |
+| Budget held equal | training data, total training compute, sensors and sources given (section 6.1); parameters reported, not equalised (proposed) |
 | Hardware | CPU only; a small version of each arm runs in CI |
 
-To be written: data generation, training budget, how regions are chosen for a classical solver (fixed in advance or
-chosen from a criterion), and seeds.
+### 6.1 Set-up (proposed 2026-12-09, placeholders until the design record)
+
+Everything below is a proposal derived here; numbers are placeholders for the maintainer to fix in the design record
+before any experiment. No outside source is cited.
+
+**The task every arm solves.** At time `t`, given (i) the sensor readings up to `t`, (ii) the positions and strengths
+of the sources up to `t`, and (iii) the boundary, predict the whole field at `t + kΔt` for the horizons of metric 1.
+Sources are given, not inferred: where they come from (people or machines located by perception) is phot's side of the
+boundary (section 1), and stokes takes them as inputs. No arm sees the true full field after the start of a test
+trajectory.
+
+**How arms with a classical solver get a state.** A finite-difference solver needs the whole field in its region, which
+no arm is given. Proposed: classical regions start from the same initial estimate as the learned arms and are pulled
+toward the sensor readings by nudging (assimilation, as in Dyne; pena-meta `glossary.md`), with the nudging strength
+fixed in the design record. Learned arms instead take a window of the last `H` sensor readings (placeholder `H = 8`) or
+keep their own state; which one is part of each arm's description.
+
+**Data.** All data comes from the finite-difference reference on the same grid, with seeds recorded:
+
+| | 2D heat with sources | 2D waves |
+|---|---|---|
+| Domain and boundary | unit square; fixed temperature on part of the boundary, insulated elsewhere | unit square; absorbing boundary (Dyne's wave solver `crates/wave2d-actor` has one) |
+| Initial field | random smooth field (a few low Fourier modes) | at rest, or a few Gaussian pulses |
+| Sources | 1–4 Gaussian sources with random position and strength, switching on and off at random times, some moving at constant speed | 1–4 point sources oscillating in a band of frequencies, switching on and off |
+| Time step | `r = αΔt/h² = 0.2` (below the limit 1/4) | Courant number 0.5 (below the limit `1/√2`) |
+| Trajectories | 1000 for training, 100 for validation, 100 for test, `T = 2000` steps each | same |
+
+Test sets also hold two shifts from training, reported separately: (a) more sources than seen in training, and (b) the
+256² grid for models trained on 128² only, where an arm can be applied unchanged (a shared local model can; a global
+model may need retraining, which is then counted).
+
+**Sensors.** The same positions for every arm: a regular lattice with small random offsets, at a density of one sensor
+per 8 × 8 or per 16 × 16 grid points (so at least one sensor per 16² region); read every reference step. Two noise
+levels: none, and Gaussian noise with standard deviation 1 % of the field's spread over the training set. Results
+without noise give numerical errors, results with noise estimation errors (metric 1).
+
+**Training budget.** The same for every arm: the same training trajectories, and the same total training compute,
+measured as multiply-adds summed over training (counted as in metric 2), with the number of optimiser steps reported
+too. Parameters are not equalised; they are reported (metrics 2 and 3) next to the error, because a small model is
+part of what a split arm claims. For per-region models, the total over all regions gets the same budget (section 8,
+question 2).
+
+**Seeds.** Three training seeds per arm; results report the mean and the spread. Data seeds are fixed and published.
+Same seed and same machine give the same result (checked by a test); whether results must also match bit for bit
+across operating systems is decided in the first implementation issue (CLAUDE.md).
+
+**Choosing classical regions.** Both rules of metric 4 are run: (a) fixed by the scenario (regions that hold no source
+over the trajectory), and (b) an online indicator with a threshold fixed in advance. The share of classical regions and
+the error are reported for each rule.
+
+**Small version for CI.** A 32 × 32 grid, 8 × 8 regions, 10 trajectories of 100 steps, one seed, models a few hundred
+parameters in size: it checks that every arm runs and that the counts of metrics 2, 3 and 5 match hand counts, not
+that it learns well.
+
+**Open for the maintainer** (fixed in the design record): every number above; whether sources are given or must be
+inferred; whether parameters should also be equalised.
 
 ## 7. Pass conditions (proposals for the maintainer)
 
