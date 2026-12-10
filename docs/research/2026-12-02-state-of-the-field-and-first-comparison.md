@@ -1,7 +1,7 @@
 # State of the field, and the design of the first comparison
 
 Date: 2026-12-02. Issue: [#2](https://github.com/physical-edge-native/stokes/issues/2). Written by an AI assistant
-(Claude Code). **Status: outline; sections 3.1 to 3.4, proposed metric definitions (section 5) and proposed set-up (section 6.1) written; comparison names corrected in section 6 (2026-12-03).** Scheduled runs fill in one section at a time, each as a pull request
+(Claude Code). **Status: outline; sections 3.1 to 3.4, proposed metric definitions (section 5), set-up (section 6.1) and pass conditions (section 7) written; comparison names corrected in section 6 (2026-12-03).** Scheduled runs fill in one section at a time, each as a pull request
 linked to issue #2. Sources are cited only as far as they were checked; anything taken from memory, an abstract or
 a secondary source is marked *(not checked)*. Nothing here is a result: no experiment has been run.
 
@@ -354,10 +354,50 @@ inferred; whether parameters should also be equalised.
 
 ## 7. Pass conditions (proposals for the maintainer)
 
-To be written. They are proposals only and are fixed in a design record by the maintainer before any experiment.
-Candidates: the reference reproduces itself bit for bit across region splits (as in Dyne); each arm's error stays
-below a stated bound up to a stated horizon, or the horizon where it crosses the bound is reported; counted operations
-match a hand count on a small grid exactly.
+Proposed on 2026-12-10. These are **proposals only**: the maintainer fixes them, with their numbers, in a design record
+before any experiment, and none is changed after results are seen. Numbers are placeholders. Pass conditions here are
+of two kinds: checks that an experiment is valid at all, and rules for how each question is answered. **No condition
+says that an architecture, PENA's included, must win**; an answer in either direction is a result.
+
+### 7.1 Validity checks (all must pass before any result is reported)
+
+| # | Check | Pass when |
+|---|---|---|
+| V1 | Reference split over regions | the finite-difference reference run over the regions equals the single-domain run bit for bit, on every grid and region size (as Dyne checks its solvers) |
+| V2 | Reference accuracy | on grid refinement (64², 128², 256²) the reference converges at second order in space, within a stated margin |
+| V3 | Counted metrics | operations, memory, model size and bytes exchanged (metrics 2, 3 and 5) counted by the code equal hand counts on the CI grid exactly |
+| V4 | Whole-and-split control | split and whole predictions equal bit for bit, or within the tolerance fixed in advance with its reason recorded (section 8, question 3) |
+| V5 | Determinism | the same seed on the same machine gives identical results, checked by a test |
+| V6 | Training budget | every arm's counted training compute lies within a stated band of the common budget (placeholder: 95–100 %) |
+| V7 | Classical sub-steps | every classical region steps within its stability limit (`r ≤ 1/4` for heat, Courant number `≤ 1/√2` for waves) |
+| V8 | Consistency with Dyne's bound | for heat with classical and learned regions, the measured numerical error stays at or below the initial error plus `n·δ`, with `δ` the largest measured one-step deviation of the learned regions (Dyne issue 197, section 3.5). Applies only where the bound's assumptions hold: explicit heat with `r ≤ 1/4`, learned regions stepping at the reference step, rectangular regions. A violation means a bug or a broken assumption and is reported, not hidden |
+
+If a check fails, the affected results are not reported as results; the failure and its cause are reported instead.
+
+### 7.2 How each question is answered
+
+*Same prediction error* is defined once for both questions: two arms have the same error at horizon `k` when the
+difference of their mean `e_num(k)` is no larger than the spread over seeds (largest minus smallest of the three seeds)
+of either arm. Placeholder; the maintainer may fix a stated tolerance instead.
+
+- **G1-P** (central load at the same error). For each field, grid and region size: the error-against-horizon curves of
+  every G1-P arm, the horizon at which each first exceeds `ε`, and the central-side operations, memory and roofline
+  bound (metric 2) of each. The answer is stated as the ratio of central cost (split arm ÷ global arm) at the largest
+  horizon where the two have the same prediction error, together with the device-side size (metric 3) and bytes per
+  step (metric 5) that the split arm needs instead. If the split arms never reach the same error, the answer is that
+  horizon gap, reported as such.
+- **G2-P** (training and model size at the same error). For each field: the training compute and the number of
+  parameters at which each G2-P arm first reaches `e_num(k) ≤ ε` on the validation set at a fixed horizon `k`
+  (placeholder: `k = 64`), read from training curves recorded at fixed intervals. The answer is the ratio (classical
+  with correction ÷ all-learned) of both quantities, and the share of classical regions (metric 4) for the
+  replaced-regions arm. An arm that never reaches `ε` within the budget is reported as such.
+
+### 7.3 Reporting rules
+
+- Every arm, field, grid, region size and seed that was run is reported, including those where a split arm or the
+  classical arms do worse. No configuration is dropped after results are seen.
+- Every error is labelled numerical or estimation error (metric 1).
+- Results from the small CI version are never reported as results of the comparison.
 
 ## 8. Open questions
 
