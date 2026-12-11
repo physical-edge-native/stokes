@@ -48,10 +48,16 @@ Either outcome is a result, including where the split or classical arms do worse
 | Model limits | dyne `crates/mlp-core` | same | reduced build: 2048 parameters, 256 input and output values; 256 values per layer; 16 layers |
 | Error bound for mixed regions | dyne issue 197 | same | used by check V8 |
 
-Because neither solver takes a source term and the wave solver cannot be nudged, sources and assimilation need one of
-the options in section 8, question 1. Until that is answered, the *working assumption* is option (a): stokes keeps a
-small reference implementation of the same stencils in its own code, checked bit for bit against Dyne's components on
-source-free runs, and adds sources and nudging there.
+Because neither solver takes a source term and the wave solver cannot be nudged, stokes keeps a small reference
+implementation of the same stencils in its own code (section 8, question 1, answered by the coordinator on #15):
+
+- **V9 passes before any result**: on source-free runs, stokes's stencils equal Dyne's `heat2d-actor` and
+  `wave2d-actor` bit for bit, at the pinned dyne commit, checked in CI.
+- **Sources and nudging are stokes's additions**, made only in stokes's copy. Results say "Dyne's stencils with
+  stokes's sources and nudging", never "Dyne's solvers".
+- Source terms for both solvers, and set and nudge entry points for waves, are proposed to dyne as additions that change
+  no contract. stokes does not wait for them; when they land, a later run may move to Dyne's own components and is
+  checked against V9.
 
 ## 3. Arms
 
@@ -98,7 +104,8 @@ horizon with the same error (or the horizon gap if there is none); G2-P as the r
 parameters to reach `ε`, with the share of classical regions; every configuration run is reported.
 
 Addition for this record: **V9** — stokes's reference implementation (section 2) equals Dyne's heat and wave
-components bit for bit on source-free runs with the same grid, faces and steps, at the pinned commit.
+components bit for bit on source-free runs with the same grid, faces and steps, at the pinned commit, in CI. It passes
+before any result is reported.
 
 ## 7. Alignment with gal
 
@@ -108,16 +115,12 @@ definition here that differs from gal's is changed to gal's or the difference is
 
 ## 8. Open questions
 
-1. **Sources and assimilation with Dyne's solvers** (choice within the decided scope; level 1). Neither solver has a
-   source term, and the wave solver cannot be nudged. Options:
-   - (a) a small reference implementation in stokes of the same stencils, checked bit for bit against Dyne's components
-     without sources (V9), with sources and nudging added there;
-   - (b) propose source terms (and, for waves, set and nudge entry points) to dyne, and wait for them;
-   - (c) heat through Dyne unchanged, adding the source from the host with `dyne_set` after each step, and waves by (a).
-
-   Recommendation: (a) now, and propose (b) to dyne as an addition that changes no contract, so that a later run can
-   move to Dyne's own components. (a) keeps the January target and stays tied to Dyne by V9; (c) mixes two code paths
-   in one comparison.
+1. **Sources and assimilation with Dyne's solvers** — *answered by the coordinator on 2026-12-11 (#15): option (a)*,
+   with V9 as a pass condition before any result, sources and nudging named as stokes's additions, and source terms
+   (and set and nudge for waves) proposed to dyne without waiting for them (section 2). Option (c), two code paths in
+   one comparison, was rejected because the arms would then differ in more than the architecture. Options considered:
+   (a) a reference implementation in stokes checked against Dyne; (b) wait for additions to dyne; (c) heat through
+   Dyne with host-side sources, waves by (a).
 2. **The working assumptions above** (`ε`, horizons, grid and data sizes, noise): the maintainer's to fix at merge.
 
 ## 9. Limits (simulation only)
@@ -127,7 +130,7 @@ count with a roofline bound, not a GPU measurement. Results hold for the two 2D 
 
 ## 10. Order of work
 
-1. This record (draft) and the answer to question 1.
+1. This record (draft); question 1 is answered.
 2. Small issues, each with tests: the reference implementation and V9; data generation; the counters for measures 2, 3
    and 5 with V3; the arms one by one, smallest first, with the CI version.
 3. Runs and results only after this record is merged; target end of January 2027.
