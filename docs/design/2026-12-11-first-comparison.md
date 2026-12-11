@@ -1,0 +1,133 @@
+# First comparison: predicting heat and waves with one large model, a swarm of small models, and classical solvers
+
+Date: 2026-12-11. Issue: [#15](https://github.com/physical-edge-native/stokes/issues/15). Written by an AI assistant
+(Claude Code) in a scheduled run. **Status: draft design record.** The measures and pass conditions are fixed by the
+maintainer when this record is merged; no result is reported before that, and none of them is changed after results
+are seen. Values marked *working assumption* are the recommended options of the research note, used until the
+maintainer fixes them.
+
+Sources of the decisions: pena-meta
+[`decisions/2026-12-11-dyne-as-partitioning-library.md`](https://github.com/physical-edge-native/pena-meta/blob/main/decisions/2026-12-11-dyne-as-partitioning-library.md)
+(decision 5: effect studies in simulation now) and
+[`decisions/2026-12-11-effect-studies-first-comparisons.md`](https://github.com/physical-edge-native/pena-meta/blob/main/decisions/2026-12-11-effect-studies-first-comparisons.md)
+(one first comparison per model; gal defines the shared measures); the research note
+[`../research/2026-12-02-state-of-the-field-and-first-comparison.md`](../research/2026-12-02-state-of-the-field-and-first-comparison.md)
+(sections 5 to 8); answers on issue [#2](https://github.com/physical-edge-native/stokes/issues/2).
+
+## 1. Questions and hypotheses
+
+The hypotheses state what would be measured and in which direction a difference is *expected*; they are not claims.
+Either outcome is a result, including where the split or classical arms do worse.
+
+- **G1-P.** Does splitting the prediction into small per-region models that exchange values only with their
+  neighbours, with a small global model above them, lower what one central computer (and its GPU) must carry, at the
+  same prediction error?
+  - *H1a*: the central-side operations per prediction of the swarm + small global model arm are lower than those of
+    the one-large-model arm, at horizons where both have the same prediction error.
+  - *H1b*: the swarm without a global model loses accuracy against the large model beyond a horizon set by region size
+    and the speed of the physics, earlier for waves than for heat; the small global model recovers part of that loss
+    (research note, section 3.3, item 2).
+  - *H1c*: the shared local model fits Dyne's microcontroller limits (reduced build of `mlp-core`), and the bytes each
+    device sends per step stay within the order of what Dyne's devices exchange today.
+- **G2-P.** Does a classical solver with a small learned correction need less training and a smaller model than an
+  all-learned model, at the same prediction error?
+  - *H2a*: the classical + correction arm reaches the error threshold with fewer training operations and fewer
+    parameters than the all-learned arms.
+  - *H2b*: for heat, a sizeable share of regions (those without sources) can be solved classically without exceeding
+    the threshold; for waves, a smaller share.
+- **GPU use saved by classical solving** (named in the 2026-12-11 decision): estimated from counts, not measured on a
+  GPU, as the central-side operations removed when the classically solved regions leave the learned model, minus the
+  classical solver's own operations.
+
+## 2. Inputs, pinned
+
+| Input | Where | Commit | Note |
+|---|---|---|---|
+| 2D heat solver | dyne `crates/heat2d-actor` | `22e3f0f7d8ec3a1b6cae3138cfc587cf45241e13` (2026-12-11) | explicit, 5-point stencil, `r ≤ 1/4`; fixed, zero-gradient and interface faces; host may set a value (`dyne_set`) and nudge toward an observation (`dyne_observe`). **No source term** (read for this record) |
+| 2D wave solver | dyne `crates/wave2d-actor` | same | explicit, Courant number `≤ 1/√2`; fixed, zero-gradient and absorbing faces. **No source term, and no entry point to set a value or nudge** (read for this record) |
+| Model limits | dyne `crates/mlp-core` | same | reduced build: 2048 parameters, 256 input and output values; 256 values per layer; 16 layers |
+| Error bound for mixed regions | dyne issue 197 | same | used by check V8 |
+
+Because neither solver takes a source term and the wave solver cannot be nudged, sources and assimilation need one of
+the options in section 8, question 1. Until that is answered, the *working assumption* is option (a): stokes keeps a
+small reference implementation of the same stencils in its own code, checked bit for bit against Dyne's components on
+source-free runs, and adds sources and nudging there.
+
+## 3. Arms
+
+| Arm | Question | Description |
+|---|---|---|
+| A1 one large model | G1-P, G2-P | one network over the whole grid, all sensors as input |
+| A2 swarm | G1-P | one small model **shared by all regions** (main arm; #2, coordinator, 2026-12-07), neighbours only |
+| A2v swarm, per-region models | G1-P | variant: one model per region, the same total training budget, size reported per device and in total; dropped first if the budget runs short |
+| A3 swarm + small global model | G1-P | A2 plus a small global model that receives a coarse summary of every region and returns a correction |
+| A4 swarm with classical regions | G2-P | A2 with some regions solved by finite differences (no correction); chosen by both rules of research note metric 4 |
+| A5 classical + learned correction | G2-P | finite differences on every region plus a small learned correction (#2, coordinator, 2026-12-03) |
+| C whole-and-split control | G1-P | one message-passing model run on one machine and split over regions (#2, coordinator, 2026-12-08) |
+| R reference | all | finite differences on the whole grid; a numerical reference, not a competitor |
+
+## 4. Measures
+
+As defined in the research note, section 5, and to be aligned with gal's shared definitions when they are published
+(about the end of December 2026; section 7 below):
+
+1. numerical error against horizon (and estimation error in runs with sensor noise), normalised by the field's
+   variation about its mean, with the horizon at which it first exceeds `ε`; PDEBench's normalised RMSE alongside;
+2. central-side multiply-adds, memory and bytes moved per prediction, with a roofline bound for stated devices;
+3. the device-side model against `mlp-core`'s limits;
+4. the share of regions where a classical solver keeps the error under `ε`;
+5. bytes exchanged per step, in total and per device;
+6. for G2-P: training operations and parameters needed to reach `ε` at the fixed horizon.
+
+*Working assumptions*: horizons `k ∈ {1, 4, 16, 64, 256}` reference steps; `ε = 0.05` (5 % of the field's variation);
+fixed horizon for G2-P `k = 64`; reference devices and their peak rate and bandwidth chosen from published
+specifications in the issue that implements the counter, and proposed to the maintainer there.
+
+## 5. Set-up
+
+As in the research note, section 6.1, with the maintainer's decision that sources are given (#2). *Working
+assumptions*: grids 128² and 256², regions 16² and 32²; 1000/100/100 trajectories of 2000 steps; sensors one per 8² or
+16² points on a jittered lattice, without noise and with 1 % noise; heat at `r = 0.2`, waves at Courant number 0.5;
+three training seeds; equal total training operations; parameters reported, not equalised; a CI version on a 32² grid.
+
+## 6. Pass conditions
+
+As in the research note, section 7: validity checks V1–V8 must all pass before any result is reported; "same
+prediction error" is defined by the spread over seeds; G1-P is answered as the central-cost ratio at the largest
+horizon with the same error (or the horizon gap if there is none); G2-P as the ratio of training operations and
+parameters to reach `ε`, with the share of classical regions; every configuration run is reported.
+
+Addition for this record: **V9** — stokes's reference implementation (section 2) equals Dyne's heat and wave
+components bit for bit on source-free runs with the same grid, faces and steps, at the pinned commit.
+
+## 7. Alignment with gal
+
+gal publishes the shared definitions of the effect studies (measures, pass conditions, conditions of a fair
+comparison) by about the end of December 2026. When they land, this record is updated in its own pull request: any
+definition here that differs from gal's is changed to gal's or the difference is stated with its reason.
+
+## 8. Open questions
+
+1. **Sources and assimilation with Dyne's solvers** (choice within the decided scope; level 1). Neither solver has a
+   source term, and the wave solver cannot be nudged. Options:
+   - (a) a small reference implementation in stokes of the same stencils, checked bit for bit against Dyne's components
+     without sources (V9), with sources and nudging added there;
+   - (b) propose source terms (and, for waves, set and nudge entry points) to dyne, and wait for them;
+   - (c) heat through Dyne unchanged, adding the source from the host with `dyne_set` after each step, and waves by (a).
+
+   Recommendation: (a) now, and propose (b) to dyne as an addition that changes no contract, so that a later run can
+   move to Dyne's own components. (a) keeps the January target and stays tied to Dyne by V9; (c) mixes two code paths
+   in one comparison.
+2. **The working assumptions above** (`ε`, horizons, grid and data sizes, noise): the maintainer's to fix at merge.
+
+## 9. Limits (simulation only)
+
+Recorded as limits, not measured: delay on real hardware and radios; real energy of devices; ease of use. GPU use is a
+count with a roofline bound, not a GPU measurement. Results hold for the two 2D fields and the set-up above only.
+
+## 10. Order of work
+
+1. This record (draft) and the answer to question 1.
+2. Small issues, each with tests: the reference implementation and V9; data generation; the counters for measures 2, 3
+   and 5 with V3; the arms one by one, smallest first, with the CI version.
+3. Runs and results only after this record is merged; target end of January 2027.
