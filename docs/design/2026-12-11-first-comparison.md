@@ -1,6 +1,6 @@
 # First comparison: predicting heat and waves with one large model, a swarm of small models, and classical solvers
 
-Date: 2026-12-11. Issue: [#15](https://github.com/physical-edge-native/stokes/issues/15). Written by an AI assistant
+Date: 2026-12-11 (aligned with gal's shared definitions on 2026-12-12). Issue: [#15](https://github.com/physical-edge-native/stokes/issues/15). Written by an AI assistant
 (Claude Code) in a scheduled run. **Status: draft design record.** The measures and pass conditions are fixed by the
 maintainer when this record is merged; no result is reported before that, and none of them is changed after results
 are seen. Values marked *working assumption* are the recommended options of the research note, used until the
@@ -23,7 +23,7 @@ Either outcome is a result, including where the split or classical arms do worse
   neighbours, with a small global model above them, lower what one central computer (and its GPU) must carry, at the
   same prediction error?
   - *H1a*: the central-side operations per prediction of the swarm + small global model arm are lower than those of
-    the one-large-model arm, at horizons where both have the same prediction error.
+    the one-large-model arm, at horizons where their errors do not differ (section 6).
   - *H1b*: the swarm without a global model loses accuracy against the large model beyond a horizon set by region size
     and the speed of the physics, earlier for waves than for heat; the small global model recovers part of that loss
     (research note, section 3.3, item 2).
@@ -74,44 +74,72 @@ implementation of the same stencils in its own code (section 8, question 1, answ
 
 ## 4. Measures
 
-As defined in the research note, section 5, and to be aligned with gal's shared definitions when they are published
-(about the end of December 2026; section 7 below):
+As defined in the research note, section 5, aligned on 2026-12-12 with gal's shared definitions for the effect studies
+(gal pull request [#18](https://github.com/physical-edge-native/gal/pull/18); the maintainer's decisions on its three
+questions were relayed by the coordinating agent in that pull request on 2026-12-12; section 7 below):
 
 1. numerical error against horizon (and estimation error in runs with sensor noise), normalised by the field's
    variation about its mean, with the horizon at which it first exceeds `ε`; PDEBench's normalised RMSE alongside;
-2. central-side multiply-adds, memory and bytes moved per prediction, with a roofline bound for stated devices;
-3. the device-side model against `mlp-core`'s limits;
-4. the share of regions where a classical solver keeps the error under `ε`;
-5. bytes exchanged per step, in total and per device;
-6. for G2-P: training operations and parameters needed to reach `ε` at the fixed horizon.
+2. **inference computation and memory per prediction step in three columns** (gal): total / the part that stays
+   central (the one large model of A1, or the small global model of A3; empty for A2, A4 and A5) / the **largest edge
+   region**, found by measurement, not by role. Multiply-adds are counted two ways (from the model's shapes, and by a
+   counter in the forward pass) and must agree. A roofline bound for stated devices is given for the central column;
+   GPU use is only this bound, never a GPU measurement;
+3. the largest edge region's model against `mlp-core`'s limits (does it fit a microcontroller such as the ESP32);
+4. the share of regions where a classical solver keeps the error under `ε`; **classical regions count inference only**
+   (gal: they need no training), their own operations included in measure 2;
+5. bytes exchanged per step, in total and for the largest edge region, reported next to measure 2;
+6. **training on two axes** (gal): every learned arm records its learning curve against data (**epochs** over the same
+   training trajectories) and against computation (training multiply-adds, counted two ways and checked to agree).
+   Both are read at an **equal-data point** and an **equal-computation point** fixed below before measuring; if the two
+   readings disagree, that is reported as a result. For G2-P this replaces "training operations needed to reach `ε`"
+   as the main reading; the operations to reach `ε` are reported alongside;
+7. **delay of one prediction step in simulation steps**, counted exactly (gal); a time in milliseconds only as a marked
+   upper-bound estimate. Wall-clock time is recorded for reference only and is not used for conclusions.
 
-*Working assumptions*: horizons `k ∈ {1, 4, 16, 64, 256}` reference steps; `ε = 0.05` (5 % of the field's variation);
-fixed horizon for G2-P `k = 64`; reference devices and their peak rate and bandwidth chosen from published
-specifications in the issue that implements the counter, and proposed to the maintainer there.
+*Working assumptions* (to be fixed by the maintainer at merge): horizons `k ∈ {1, 4, 16, 64, 256}` reference steps;
+`ε = 0.05` (5 % of the field's variation); fixed horizon for G2-P `k = 64`; equal-data point 100 epochs; equal-computation
+point the training multiply-adds that arm A1 uses in 100 epochs; reference devices and their peak rate and bandwidth
+chosen from published specifications in the issue that implements the counter, and proposed to the maintainer there.
 
 ## 5. Set-up
 
 As in the research note, section 6.1, with the maintainer's decision that sources are given (#2). *Working
 assumptions*: grids 128² and 256², regions 16² and 32²; 1000/100/100 trajectories of 2000 steps; sensors one per 8² or
 16² points on a jittered lattice, without noise and with 1 % noise; heat at `r = 0.2`, waves at Courant number 0.5;
-three training seeds; equal total training operations; parameters reported, not equalised; a CI version on a 32² grid.
+**five training seeds per arm** (gal's minimum for "differ"); **the same number of hyperparameter trials for every
+learned arm** (gal; working assumption: 8 trials, on the validation set); no single training budget, but the two
+reading points of measure 6; parameters reported, not equalised; a CI version on a 32² grid.
 
 ## 6. Pass conditions
 
-As in the research note, section 7: validity checks V1–V8 must all pass before any result is reported; "same
-prediction error" is defined by the spread over seeds; G1-P is answered as the central-cost ratio at the largest
-horizon with the same error (or the horizon gap if there is none); G2-P as the ratio of training operations and
-parameters to reach `ε`, with the share of classical regions; every configuration run is reported.
+As in the research note, section 7, with gal's rule for "differ": validity checks V1–V8 must all pass before any
+result is reported, and:
+
+- **Differ** (gal, replacing the research note's "same prediction error by the spread over three seeds"): two arms
+  differ on a measure only when each is run with at least five seeds and their per-seed ranges (minimum to maximum) do
+  not overlap; otherwise the result is "no difference shown". No statistical test decides it; a mean and standard error
+  may be reported as extra information.
+- **G1-P** is answered as the ratio of the central column (measure 2) of A3 (and A2) to that of A1 at the largest horizon
+  where they do not differ in error, with the largest edge region's computation, memory and bytes that the split needs
+  instead; or as the horizon from which they differ, if they do.
+- **G2-P** is answered at the equal-data and the equal-computation points (measure 6): whether A5 (and A4) differ from
+  the all-learned arms in error and in parameters, with the share of classical regions; and the training operations to
+  reach `ε`, alongside.
+- Every configuration run is reported, strong and weak results alike.
 
 Addition for this record: **V9** — stokes's reference implementation (section 2) equals Dyne's heat and wave
 components bit for bit on source-free runs with the same grid, faces and steps, at the pinned commit, in CI. It passes
-before any result is reported.
+before any result is reported. (Implemented in #17.)
 
 ## 7. Alignment with gal
 
-gal publishes the shared definitions of the effect studies (measures, pass conditions, conditions of a fair
-comparison) by about the end of December 2026. When they land, this record is updated in its own pull request: any
-definition here that differs from gal's is changed to gal's or the difference is stated with its reason.
+Aligned on 2026-12-12 with gal's shared definitions (gal pull request #18) as relayed in that pull request: the rule for
+"differ", training on two axes read at pre-stated points, equal hyperparameter trials, inference in three columns,
+classical regions counting inference only, and delay in steps. This session read them on the pull request's page; if
+the merged version of gal's record differs, this record follows the merged version in its own pull request. Where this
+record is more specific (horizons, `ε`, reading points, number of trials), it fixes its own details, as gal's record
+allows.
 
 ## 8. Open questions
 
