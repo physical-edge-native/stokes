@@ -12,7 +12,15 @@ dependencies = [
 [[package]]
 name = "dyne-wire"
 version = "0.2.0"
-source = "git+https://github.com/physical-edge-native/dyne?rev=22e3f0f7d8ec3a1b6cae3138cfc587cf45241e13#22e3f0f7d8ec3a1b6cae3138cfc587cf45241e13"
+source = "git+https://github.com/physical-edge-native/dyne?rev=7c90731bef4b48d770d628150747b7d961483281#7c90731bef4b48d770d628150747b7d961483281"
+
+[[package]]
+name = "field-source"
+version = "0.2.0"
+source = "git+https://github.com/physical-edge-native/dyne?rev=7c90731bef4b48d770d628150747b7d961483281#7c90731bef4b48d770d628150747b7d961483281"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "libm"
@@ -23,8 +31,9 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 [[package]]
 name = "wave2d-actor"
 version = "0.2.0"
-source = "git+https://github.com/physical-edge-native/dyne?rev=22e3f0f7d8ec3a1b6cae3138cfc587cf45241e13#22e3f0f7d8ec3a1b6cae3138cfc587cf45241e13"
+source = "git+https://github.com/physical-edge-native/dyne?rev=7c90731bef4b48d770d628150747b7d961483281#7c90731bef4b48d770d628150747b7d961483281"
 dependencies = [
  "dyne-wire",
+ "field-source",
  "libm",
 ]

@@ -43,13 +43,15 @@ Either outcome is a result, including where the split or classical arms do worse
 
 | Input | Where | Commit | Note |
 |---|---|---|---|
-| 2D heat solver | dyne `crates/heat2d-actor` | `22e3f0f7d8ec3a1b6cae3138cfc587cf45241e13` (2026-12-11) | explicit, 5-point stencil, `r ≤ 1/4`; fixed, zero-gradient and interface faces; host may set a value (`dyne_set`) and nudge toward an observation (`dyne_observe`). **No source term** (read for this record) |
-| 2D wave solver | dyne `crates/wave2d-actor` | same | explicit, Courant number `≤ 1/√2`; fixed, zero-gradient and absorbing faces. **No source term, and no entry point to set a value or nudge** (read for this record) |
+| 2D heat solver | dyne `crates/heat2d-actor` | `7c90731bef4b48d770d628150747b7d961483281` (2026-12-13; was `22e3f0f` until #23) | explicit, 5-point stencil, `r ≤ 1/4`; fixed, zero-gradient and interface faces; host may set a value (`dyne_set`) and nudge toward an observation (`dyne_observe`). Source terms since dyne#320 (`dyne_source_add`; `+ dt·q`) |
+| 2D wave solver | dyne `crates/wave2d-actor` | same | explicit, Courant number `≤ 1/√2`; fixed, zero-gradient and absorbing faces. Source terms since dyne#320 (`+ dt²·q`, half of it on the first step); **no entry point to set a value or nudge** (read for #23) |
 | Model limits | dyne `crates/mlp-core` | same | reduced build: 2048 parameters, 256 input and output values; 256 values per layer; 16 layers |
 | Error bound for mixed regions | dyne issue 197 | same | used by check V8 |
 
-Because neither solver takes a source term and the wave solver cannot be nudged, stokes keeps a small reference
-implementation of the same stencils in its own code (section 8, question 1, answered by the coordinator on #15):
+Because, at the first pin, neither solver took a source term and the wave solver cannot be nudged, stokes keeps a small
+reference implementation of the same stencils in its own code (section 8, question 1, answered by the coordinator on
+#15). Since the pin moved past dyne#320 (#23), Dyne's source terms exist; extending V9 to them and aligning stokes's
+sources with Dyne's is a separate issue:
 
 - **V9 passes before any result**: on source-free runs, stokes's stencils equal Dyne's `heat2d-actor` and
   `wave2d-actor` bit for bit, at the pinned dyne commit, checked in CI.
