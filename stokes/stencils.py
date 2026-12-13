@@ -128,7 +128,7 @@ class Heat2D(_Block):
         r = self.alpha * self.dt / (self.h * self.h)
         new = self.u[1:-1, 1:-1] + r * _laplacian_sum(self.u)
         if source is not None:
-            new = new + self.dt * np.asarray(source, dtype=np.float64)
+            new = new + self.dt * np.asanyarray(source, dtype=np.float64)
         self.u[1:-1, 1:-1] = new
         self._apply_dirichlet()
         self.steps += 1
@@ -179,7 +179,7 @@ class Wave2D(_Block):
         else:
             new = 2.0 * u - self.p[1:-1, 1:-1] + self.nu2 * lap
         if source is not None:
-            new = new + (self.dt * self.dt) * np.asarray(source, dtype=np.float64)
+            new = new + (self.dt * self.dt) * np.asanyarray(source, dtype=np.float64)
         self.p[1:-1, 1:-1] = new
         for f in range(4):
             if self.faces[f].kind != ABSORBING:
