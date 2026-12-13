@@ -8,6 +8,6 @@ description = "Runs Dyne's wave2d-actor on one block and writes its fields, for 
 
 [dependencies]
 # Pinned dyne commit; keep equal to tools/DYNE_REV (checked by scripts/v9.py).
-wave2d-actor = { git = "https://github.com/physical-edge-native/dyne", rev = "22e3f0f7d8ec3a1b6cae3138cfc587cf45241e13" }
+wave2d-actor = { git = "https://github.com/physical-edge-native/dyne", rev = "7c90731bef4b48d770d628150747b7d961483281" }
 
 [workspace]
