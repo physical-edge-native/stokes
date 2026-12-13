@@ -53,13 +53,15 @@ reference implementation of the same stencils in its own code (section 8, questi
 #15). Since the pin moved past dyne#320 (#23), Dyne's source terms exist; extending V9 to them and aligning stokes's
 sources with Dyne's is a separate issue:
 
-- **V9 passes before any result**: on source-free runs, stokes's stencils equal Dyne's `heat2d-actor` and
-  `wave2d-actor` bit for bit, at the pinned dyne commit, checked in CI.
-- **Sources and nudging are stokes's additions**, made only in stokes's copy. Results say "Dyne's stencils with
-  stokes's sources and nudging", never "Dyne's solvers".
-- Source terms for both solvers, and set and nudge entry points for waves, are proposed to dyne as additions that change
-  no contract. stokes does not wait for them; when they land, a later run may move to Dyne's own components and is
-  checked against V9.
+- **V9 passes before any result**: stokes's stencils equal Dyne's `heat2d-actor` and `wave2d-actor` bit for bit, at the
+  pinned dyne commit, in CI, on runs without sources and (since #25) on runs with Dyne's sources, stokes's stencils
+  being fed Dyne's own source density.
+- **Sources follow Dyne's** (`field_source::Source`, dyne#320, since #25): constant velocity, one active interval per
+  source, half of `dt²·q` on the first wave step. stokes's data compute the source density with NumPy's `exp` and `sin`
+  in Dyne's order of operations; V9 reports how many values differ from Dyne's `libm` (in its first run on
+  2026-12-13, about 9 % of values, by at most about 4e-16 relative, i.e. the last bits). Results therefore say "Dyne's
+  stencils and source model, computed in stokes", not "Dyne's solvers".
+- **Nudging of the wave field is stokes's addition**: Dyne's wave solver has no entry point to set or nudge a value.
 
 ## 3. Arms
 

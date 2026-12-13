@@ -35,26 +35,38 @@ def rng_for(master_seed: int, split: str, index: int, stream: int = 0) -> np.ran
 
 @dataclass
 class Source:
-    x0: float  # position at step 0 (unit square)
-    y0: float
-    vx: float  # velocity in units per step (0 for fixed sources)
-    vy: float
-    strength: float
-    width: float  # Gaussian width (heat) in units of length
-    frequency: float  # oscillations per step (waves; 0 for heat)
-    on: list  # list of (start_step, end_step) intervals, end exclusive
+    """One source, as Dyne's `field_source::Source` (dyne#320): position (x0, y0) at t = 0 moving at constant
+    velocity (vx, vy) in length per unit time, strength `amp`, Gaussian width `sigma` (0 for a point source at the
+    nearest grid point), frequency `freq` in cycles per unit time (0 for a constant strength), active for steps
+    `on <= step < off`. Time is t = step * dt."""
 
-    def position(self, step: int) -> tuple[float, float]:
-        """Position at a step, reflected at the walls of the unit square."""
-        return _reflect(self.x0 + self.vx * step), _reflect(self.y0 + self.vy * step)
+    x0: float
+    y0: float
+    vx: float
+    vy: float
+    amp: float
+    sigma: float
+    freq: float
+    on: int
+    off: int
+
+    def position(self, t: float) -> tuple[float, float]:
+        return self.x0 + self.vx * t, self.y0 + self.vy * t
 
     def active(self, step: int) -> bool:
-        return any(a <= step < b for a, b in self.on)
+        return self.on <= step < self.off
+
+    def args(self) -> list:
+        """The nine arguments of Dyne's dyne_source_add, in order."""
+        return [self.x0, self.y0, self.vx, self.vy, self.amp, self.sigma, self.freq, self.on, self.off]
 
 
-def _reflect(v: float) -> float:
-    v = v % 2.0
-    return 2.0 - v if v > 1.0 else v
+MAX_SOURCES = 8  # Dyne's field_source::MAX_SOURCES
+
+
+def _round_half_away(v: np.ndarray | float):
+    """libm::round: halves are rounded away from zero (NumPy's round rounds them to even)."""
+    return np.sign(v) * np.floor(np.abs(v) + 0.5)
 
 
 @dataclass
@@ -79,33 +91,55 @@ class Scenario:
         return [Face(ABSORBING)] * 4
 
     def source_params(self, step: int) -> list:
-        """What every arm is given at a step: (x, y, strength) of each active source; strength already
-        includes a wave source's oscillation."""
+        """What every arm is given at a step: (x, y, strength, width) of each active source, strength including a
+        wave source's oscillation."""
+        t = step * self.dt
         out = []
-        for s in self.sources:
-            if not s.active(step):
+        for src in self.sources:
+            if not src.active(step):
                 continue
-            x, y = s.position(step)
-            a = s.strength
-            if self.kind == "wave":
-                a = a * math.sin(2.0 * math.pi * s.frequency * step)
-            out.append((x, y, a, s.width))
+            ft = math.sin(2.0 * math.pi * src.freq * t) if src.freq > 0.0 else 1.0
+            x, y = src.position(t)
+            out.append((x, y, src.amp * ft, src.sigma))
         return out
 
     def source_field(self, step: int) -> np.ndarray | None:
-        params = self.source_params(step)
-        if not params:
+        """The source density q at every grid point, computed in the order of Dyne's `Sources::value` (sources in the
+        order they were added, `q += amp * f(t) * space`). Returns None only when the scenario has no source at all;
+        otherwise an array, zeros included, because Dyne adds `dt * q` whenever a source exists. NumPy's exp and sin
+        are not guaranteed to give the same bits as Dyne's libm; scripts/v9.py reports how many values differ."""
+        if not self.sources:
             return None
-        g = np.arange(self.n) * self.h
-        q = np.zeros((self.n, self.n))
-        for x, y, a, w in params:
-            q += a * np.exp(-((g[None, :] - x) ** 2 + (g[:, None] - y) ** 2) / (2.0 * w * w))
-        return q
+        return source_density(self.sources, self.n, self.n, self.h, self.dt, step)
+
+
+def source_density(sources: list, nx: int, ny: int, h: float, dt: float, step: int) -> np.ndarray:
+    """Dyne's `Sources::value` at every grid point (i, j) at (i*h, j*h), shape (ny, nx), in its order of operations."""
+    t = float(step) * dt
+    x = (np.arange(nx, dtype=np.float64) * h)[None, :]
+    y = (np.arange(ny, dtype=np.float64) * h)[:, None]
+    q = np.zeros((ny, nx))
+    for src in sources:
+        if not src.active(step):
+            continue
+        ft = np.sin(2.0 * math.pi * src.freq * t) if src.freq > 0.0 else 1.0
+        xs, ys = src.x0 + src.vx * t, src.y0 + src.vy * t
+        if src.sigma > 0.0:
+            dx, dy = x - xs, y - ys
+            space = np.exp(-(dx * dx + dy * dy) / (2.0 * src.sigma * src.sigma))
+        else:
+            space = np.zeros((ny, nx))
+            pi_, pj = int(_round_half_away(xs / h)), int(_round_half_away(ys / h))
+            if 0 <= pi_ < nx and 0 <= pj < ny:
+                space[pj, pi_] = 1.0 / (h * h)
+        q = q + src.amp * ft * space
+    return q
 
 
 def scenario(kind: str, n: int, steps: int, master_seed: int, split: str, index: int,
              max_sources: int = 4) -> Scenario:
-    """Draws one scenario (working assumptions of the research note, section 6.1)."""
+    """Draws one scenario (working assumptions of the research note, section 6.1). With up to `max_sources`
+    places and up to two intervals each, a scenario holds at most 8 Dyne sources (MAX_SOURCES)."""
     if kind not in ("heat", "wave"):
         raise ValueError("kind is 'heat' or 'wave'")
     rng = rng_for(master_seed, split, index)
@@ -117,24 +151,26 @@ def scenario(kind: str, n: int, steps: int, master_seed: int, split: str, index:
             initial += rng.normal(0.0, 0.5) * np.outer(np.cos(l * math.pi * g), np.cos(k * math.pi * g))
     else:  # at rest
         initial = np.zeros((n, n))
+    dt = HEAT_R * (1.0 / (n - 1)) ** 2 if kind == "heat" else WAVE_COURANT / (n - 1)
+    duration = steps * dt
     sources = []
     for _ in range(int(rng.integers(1, max_sources + 1))):
-        moving = kind == "heat" and rng.random() < 0.5
-        speed = rng.uniform(0.2, 1.0) / steps if moving else 0.0  # crosses at most the square once
-        angle = rng.uniform(0.0, 2.0 * math.pi)
-        on, t = [], int(rng.integers(0, steps // 4 + 1))
-        while t < steps:
-            length = int(rng.integers(steps // 8 + 1, steps // 2 + 2))
-            on.append((t, min(steps, t + length)))
-            t += length + int(rng.integers(steps // 8 + 1, steps // 3 + 2))
-        sources.append(Source(
-            x0=float(rng.uniform(0.15, 0.85)), y0=float(rng.uniform(0.15, 0.85)),
-            vx=speed * math.cos(angle), vy=speed * math.sin(angle),
-            strength=float(rng.uniform(5.0, 20.0) if kind == "heat" else rng.uniform(50.0, 200.0)),
-            width=float(rng.uniform(0.03, 0.08) if kind == "heat" else 1.5 / (n - 1)),
-            frequency=0.0 if kind == "heat" else float(rng.uniform(0.01, 0.04)),
-            on=on,
-        ))
+        x0, y0 = float(rng.uniform(0.15, 0.85)), float(rng.uniform(0.15, 0.85))
+        vx = vy = 0.0
+        if kind == "heat" and rng.random() < 0.5:  # moving: ends inside [0.1, 0.9]^2 by construction
+            x1, y1 = float(rng.uniform(0.1, 0.9)), float(rng.uniform(0.1, 0.9))
+            vx, vy = (x1 - x0) / duration, (y1 - y0) / duration
+        amp = float(rng.uniform(5.0, 20.0) if kind == "heat" else rng.uniform(50.0, 200.0))
+        sigma = float(rng.uniform(0.03, 0.08)) if kind == "heat" else 0.0  # waves: point sources
+        freq = 0.0 if kind == "heat" else float(rng.uniform(0.01, 0.04)) / dt  # 25 to 100 steps per period
+        # one or two active intervals; a second interval is a second Dyne source at the same place
+        t0 = int(rng.integers(0, steps // 4 + 1))
+        for _ in range(int(rng.integers(1, 3))):
+            if t0 >= steps:
+                break
+            t1 = min(steps, t0 + int(rng.integers(steps // 8 + 1, steps // 2 + 2)))
+            sources.append(Source(x0, y0, vx, vy, amp, sigma, freq, t0, t1))
+            t0 = t1 + int(rng.integers(steps // 8 + 1, steps // 3 + 2))
     return Scenario(kind=kind, n=n, steps=steps, initial=initial, sources=sources)
 
 

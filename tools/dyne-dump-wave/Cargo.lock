@@ -6,6 +6,7 @@ version = 4
 name = "dyne-dump-wave"
 version = "0.1.0"
 dependencies = [
+ "field-source",
  "wave2d-actor",
 ]
 

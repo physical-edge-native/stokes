@@ -85,9 +85,12 @@ class WaveTests(unittest.TestCase):
 
     def test_source_on_first_step(self):
         m = Wave2D(np.zeros((5, 5)), [Face(ZERO_GRAD)] * 4, 0.1, 1.0, 0.05)
-        m.step(source=np.ones((5, 5)))
-        self.assertTrue(np.all(m.interior() == 0.05 * 0.05))
+        m.step(source=np.ones((5, 5)))  # half of dt^2 * q on the first step, as Dyne (dyne#320)
+        self.assertTrue(np.all(m.interior() == (0.5 * (0.05 * 0.05)) * 1.0))
         self.assertTrue(np.all(m.previous() == 0.0))
+        before = m.interior()
+        m.step(source=np.ones((5, 5)))  # later steps: the whole dt^2 * q
+        self.assertTrue(np.all(m.interior() == 2.0 * before - 0.0 + (0.05 * 0.05) * 1.0))
 
 
 if __name__ == "__main__":

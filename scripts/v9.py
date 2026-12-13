@@ -22,6 +22,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from stokes.data import Source, source_density  # noqa: E402
 from stokes.stencils import ABSORBING, DIRICHLET, ZERO_GRAD, Face, Heat2D, Wave2D  # noqa: E402
 
 DYNE_KIND = {DIRICHLET: 0, ZERO_GRAD: 2, ABSORBING: 2}
@@ -44,11 +45,23 @@ WAVE = [
 ]
 
 
+# Runs with sources (dyne#320): (name, kind, nx, ny, h, coefficient, dt, steps, faces, sources)
+SOURCED = [
+    ("heat-sources", "heat", 41, 33, 1 / 40, 1.0, 0.2 / 40**2, 400, [(DIRICHLET, 0.0)] + [(ZERO_GRAD, 0.0)] * 3,
+     [Source(0.3, 0.4, 0.0, 0.0, 12.0, 0.05, 0.0, 10, 300),
+      Source(0.7, 0.2, -3.0, 4.0, 8.0, 0.04, 0.0, 50, 400),
+      Source(0.5, 0.5, 0.0, 0.0, 5.0, 0.0, 0.0, 0, 200)]),
+    ("wave-sources", "wave", 49, 37, 1 / 48, 1.0, 0.5 / 48, 500, [(ABSORBING, 0.0)] * 4,
+     [Source(0.4, 0.3, 0.0, 0.0, 100.0, 0.0, 3.0, 0, 300),
+      Source(0.6, 0.5, 0.0, 0.0, 80.0, 0.06, 1.5, 100, 500)]),
+]
+
+
 def check_pin() -> str:
     rev = (ROOT / "tools" / "DYNE_REV").read_text().strip()
     for tool in ("dyne-dump-heat", "dyne-dump-wave"):
         text = (ROOT / "tools" / tool / "Cargo.toml").read_text()
-        found = re.findall(r'rev = "([0-9a-f]+)"', text)
+        found = sorted(set(re.findall(r'rev = "([0-9a-f]+)"', text)))
         if found != [rev]:
             sys.exit(f"V9: {tool}/Cargo.toml pins {found}, tools/DYNE_REV says {rev}")
     return rev
@@ -108,6 +121,37 @@ def main() -> int:
             init = read(out + ".init", ny, nx)
             ok &= compare(name + " (current)", m.interior(), read(out + ".final", ny, nx), init)
             ok &= compare(name + " (previous)", m.previous(), read(out + ".prev", ny, nx), init)
+        for name, kind, nx, ny, h, a, dt, steps, faces, sources in SOURCED:
+            out = os.path.join(tmp, name)
+            src_file = out + ".sources"
+            with open(src_file, "w") as f:
+                for s in sources:
+                    f.write(" ".join(repr(v) if isinstance(v, float) else str(v) for v in s.args()) + "\n")
+            if kind == "heat":
+                cmd = [str(heat_exe), str(nx), str(ny), repr(h), repr(a), repr(dt), str(steps), *faces_args(faces), out,
+                       src_file]
+            else:
+                absorb = sum(1 << f for f, (k, _) in enumerate(faces) if k == ABSORBING)
+                cmd = [str(wave_exe), str(nx), str(ny), repr(h), repr(a), repr(dt), str(steps), *faces_args(faces),
+                       "0", "0.5", "0.5", "0.05", str(absorb), out, src_file]
+            subprocess.run(cmd, check=True)
+            init = read(out + ".init", ny, nx)
+            q = np.fromfile(out + ".q", dtype="<f8").reshape(steps, ny, nx)
+            cls = Heat2D if kind == "heat" else Wave2D
+            m = cls(init, [Face(k, v) for k, v in faces], h, a, dt)
+            differ, worst = 0, 0.0
+            for step in range(steps):
+                m.step(source=q[step])
+                ours = source_density(sources, nx, ny, h, dt, step)
+                d = ours.view(np.uint64) != q[step].view(np.uint64)
+                differ += int(d.sum())
+                if d.any():
+                    worst = max(worst, float(np.max(np.abs(ours[d] - q[step][d]) / np.abs(q[step][d]))))
+            ok &= compare(name + " (Dyne's q)", m.interior(), read(out + ".final", ny, nx), init)
+            if kind == "wave":
+                ok &= compare(name + " (Dyne's q, previous)", m.previous(), read(out + ".prev", ny, nx), init)
+            print(f"V9 info {name}: stokes's own q (NumPy exp/sin) differs from Dyne's (libm) in {differ} of "
+                  f"{q.size} values, largest relative difference {worst:.1e} (reported, not a pass condition)")
     print("V9: PASS" if ok else "V9: FAIL")
     return 0 if ok else 1
 
