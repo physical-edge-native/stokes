@@ -1,9 +1,9 @@
 """Reference stencils for 2D heat and 2D waves on one block.
 
 The update formulas, the order of operations and the handling of each face follow Dyne's
-`crates/heat2d-actor` and `crates/wave2d-actor` (pinned in `tools/DYNE_REV`), so that a source-free
-run equals Dyne's bit for bit (check V9, `scripts/v9.py`). Sources and nudging are stokes's own
-additions: they are applied only when given, so a run without them performs exactly Dyne's operations.
+`crates/heat2d-actor` and `crates/wave2d-actor` (pinned in `tools/DYNE_REV`), so that a run equals Dyne's bit
+for bit when given the same source term (check V9, `scripts/v9.py`). Sources follow Dyne's (dyne#320); nudging of
+the wave field is stokes's own addition (Dyne's wave solver has no entry point for it).
 
 Arrays carry a one-point halo, like Dyne's: shape (ny + 2, nx + 2), point (i, j) at [j + 1, i + 1].
 Faces are numbered W=0, E=1, S=2, N=3 as in Dyne.
@@ -122,8 +122,8 @@ class Heat2D(_Block):
                 self.u[_halo(f)] = self.faces[f].value
 
     def step(self, source: np.ndarray | None = None) -> None:
-        """One step. `source` (stokes's addition, shape (ny, nx)) is added as dt * q after the
-        diffusion update and before the fixed faces are re-applied; None leaves Dyne's step unchanged."""
+        """One step. `source` (shape (ny, nx)) is added as dt * q after the diffusion update and before the fixed
+        faces are re-applied, as Dyne's heat2d-actor does since dyne#320; None leaves the source-free step."""
         self._fill_halo()
         r = self.alpha * self.dt / (self.h * self.h)
         new = self.u[1:-1, 1:-1] + r * _laplacian_sum(self.u)
@@ -169,8 +169,8 @@ class Wave2D(_Block):
         return self.p[1:-1, 1:-1].copy()
 
     def step(self, source: np.ndarray | None = None) -> None:
-        """One step. `source` (stokes's addition, shape (ny, nx)) is added as dt^2 * q to the new value
-        before the absorbing faces; None leaves Dyne's step unchanged."""
+        """One step. `source` (shape (ny, nx)) is added as dt^2 * q to the new value, half of it on the first step,
+        before the absorbing faces, as Dyne's wave2d-actor does since dyne#320; None leaves the source-free step."""
         self._fill_halo()
         u = self.u[1:-1, 1:-1]
         lap = _laplacian_sum(self.u)
@@ -179,7 +179,9 @@ class Wave2D(_Block):
         else:
             new = 2.0 * u - self.p[1:-1, 1:-1] + self.nu2 * lap
         if source is not None:
-            new = new + (self.dt * self.dt) * np.asanyarray(source, dtype=np.float64)
+            w2 = self.dt * self.dt
+            q = np.asanyarray(source, dtype=np.float64)
+            new = new + ((0.5 * w2) * q if self.steps == 0 else w2 * q)
         self.p[1:-1, 1:-1] = new
         for f in range(4):
             if self.faces[f].kind != ABSORBING:

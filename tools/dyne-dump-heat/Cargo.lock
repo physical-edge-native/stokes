@@ -6,6 +6,7 @@ version = 4
 name = "dyne-dump-heat"
 version = "0.1.0"
 dependencies = [
+ "field-source",
  "heat2d-actor",
 ]
 
