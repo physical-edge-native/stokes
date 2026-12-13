@@ -1,0 +1,2 @@
+# Python dependencies of stokes's code and checks (pinned for reproducible runs).
+numpy==2.2.6

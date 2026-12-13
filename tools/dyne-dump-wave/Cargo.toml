@@ -1,0 +1,13 @@
+[package]
+name = "dyne-dump-wave"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Runs Dyne's wave2d-actor on one block and writes its fields, for stokes's check V9"
+
+[dependencies]
+# Pinned dyne commit; keep equal to tools/DYNE_REV (checked by scripts/v9.py).
+wave2d-actor = { git = "https://github.com/physical-edge-native/dyne", rev = "22e3f0f7d8ec3a1b6cae3138cfc587cf45241e13" }
+
+[workspace]

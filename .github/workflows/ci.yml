@@ -24,4 +24,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - run: python -m pip install -r requirements.txt
       - run: bash scripts/ci-check.sh
+      - name: Check V9 (stokes's stencils equal Dyne's components bit for bit)
+        run: python scripts/v9.py
