@@ -1,0 +1,214 @@
+"""Learned arms of the first comparison. This file holds arm A2: one small model shared by every region.
+
+The network is written in NumPy with an explicit backward pass and Adam, so that its training operations can be
+counted both from shapes (`*_flops` below) and by running it on counted arrays (stokes/counting.py), as gal's shared
+definitions ask (training read against epochs and against operation counts, counted two ways).
+
+A2 (design record, section 3): a per-point update shared by every point of every region. Its input at a point is the
+3 x 3 neighbourhood of the current estimate and the given source density there (10 values); its output is the change
+of the estimate over one reference step. A region needs one border point from each neighbour per step (4·s values for a
+region of side s), and nothing central. Boundary faces are applied as in the reference stencils. A prediction k steps
+ahead is k such steps.
+
+Written by an AI assistant (Claude Code).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from stokes.counting import Layout, dense_flops
+from stokes.stencils import ABSORBING, DIRICHLET, ZERO_GRAD, Face, _edge, _halo, _mirror
+
+MLP_CORE_REDUCED_PARAMS = 2048  # Dyne mlp-core, reduced build for microcontrollers
+MLP_CORE_REDUCED_IO = 256
+A2_INPUTS = 10  # 3 x 3 neighbourhood + source
+
+
+def two_layer_params(n_in: int, w: int, n_out: int = 1) -> int:
+    return n_in * w + w + w * w + w + w * n_out + n_out
+
+
+def widest_fitting(n_in: int, n_out: int = 1, limit: int = MLP_CORE_REDUCED_PARAMS) -> int:
+    """The model-size rule fixed in the design record: the widest w of two equal hidden layers within the limit."""
+    w = 1
+    while two_layer_params(n_in, w + 1, n_out) <= limit:
+        w += 1
+    return w
+
+
+@dataclass
+class MLP:
+    """Dense network [n_in, w, ..., n_out] with tanh between layers, float64."""
+
+    widths: list
+    seed: int = 0
+    weights: list = field(init=False)
+    biases: list = field(init=False)
+
+    def __post_init__(self):
+        rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([self.seed, 31])))
+        self.weights, self.biases = [], []
+        for a, b in zip(self.widths[:-1], self.widths[1:]):
+            self.weights.append(rng.normal(0.0, 1.0 / math.sqrt(a), size=(a, b)))
+            self.biases.append(np.zeros(b))
+
+    @property
+    def parameters(self) -> int:
+        return sum(w.size + b.size for w, b in zip(self.weights, self.biases))
+
+    def forward(self, x):
+        """Returns the output and the activations needed by `backward`."""
+        acts = [x]
+        last = len(self.weights) - 1
+        for i, (w, b) in enumerate(zip(self.weights, self.biases)):
+            x = x @ w + b
+            if i < last:
+                x = np.tanh(x)
+            acts.append(x)
+        return x, acts
+
+    def backward(self, acts, dy):
+        """Gradients of the loss given dL/d(output) = dy. The input's gradient is not computed."""
+        gw, gb = [None] * len(self.weights), [None] * len(self.weights)
+        last = len(self.weights) - 1
+        for i in range(last, -1, -1):
+            if i < last:
+                a = acts[i + 1]
+                dy = dy * (1.0 - a * a)  # tanh'
+            gw[i] = acts[i].T @ dy
+            gb[i] = dy.sum(axis=0)
+            if i > 0:
+                dy = dy @ self.weights[i].T
+        return gw, gb
+
+
+@dataclass
+class Adam:
+    lr: float = 1e-3
+    b1: float = 0.9
+    b2: float = 0.999
+    eps: float = 1e-8
+    t: int = 0
+    m: list = field(default_factory=list)
+    v: list = field(default_factory=list)
+
+    def step(self, params: list, grads: list) -> None:
+        if not self.m:
+            self.m = [np.zeros_like(p) for p in params]
+            self.v = [np.zeros_like(p) for p in params]
+        self.t += 1
+        c1, c2 = 1.0 - self.b1**self.t, 1.0 - self.b2**self.t
+        for k, (p, g) in enumerate(zip(params, grads)):
+            self.m[k] = self.b1 * self.m[k] + (1.0 - self.b1) * g
+            self.v[k] = self.b2 * self.v[k] + (1.0 - self.b2) * (g * g)
+            p -= self.lr * (self.m[k] / c1) / (np.sqrt(self.v[k] / c2) + self.eps)
+
+
+def train_step(net: MLP, opt: Adam, x, y) -> float:
+    """One step of mean-squared-error training on a batch; returns the loss."""
+    pred, acts = net.forward(x)
+    diff = pred - y
+    loss = float(np.mean(diff * diff))
+    dy = diff * (2.0 / diff.size)
+    gw, gb = net.backward(acts, dy)
+    opt.step(net.weights + net.biases, gw + gb)
+    return loss
+
+
+# ---------- training operations, from shapes ----------
+
+def train_step_flops(widths: list, batch: int) -> int:
+    """Operations of `train_step` on a batch, from shapes (way 2; way 1 is running it on counted arrays):
+    forward; loss (diff, diff², the sum inside the mean, dy; the mean's division is on a Python scalar and not
+    counted, as the module stokes.counting states); backward (tanh' 3 per value, weight gradient 2·a·b·B, bias gradient
+    (B − 1)·b, input gradient 2·B·b·a except for the first layer); Adam (14 per parameter: 3 for m, 4 for v, 7 for
+    the update)."""
+    layers = list(zip(widths[:-1], widths[1:]))
+    out = widths[-1] * batch
+    total = dense_flops(widths, batch)
+    total += out + out + (out - 1) + out  # pred − y; diff²; sum (reduce); diff · (2/size); mean's / size is on a scalar
+    for i, (a, b) in enumerate(layers):
+        if i < len(layers) - 1:
+            total += 3 * batch * b
+        total += 2 * a * b * batch + (batch - 1) * b
+        if i > 0:
+            total += 2 * batch * b * a
+    params = sum(a * b + b for a, b in layers)
+    return total + 14 * params
+
+
+# ---------- arm A2: the shared per-point model ----------
+
+def patches(u_padded: np.ndarray, q: np.ndarray | None) -> np.ndarray:
+    """The 10 inputs of every point: its 3 x 3 neighbourhood (row by row) and the source density."""
+    ny, nx = u_padded.shape[0] - 2, u_padded.shape[1] - 2
+    cols = [u_padded[dj:dj + ny, di:di + nx].reshape(-1) for dj in range(3) for di in range(3)]
+    cols.append(np.zeros(ny * nx) if q is None else np.asarray(q, dtype=np.float64).reshape(-1))
+    return np.stack(cols, axis=1)
+
+
+@dataclass
+class SwarmA2:
+    """A2's predictor on a grid with the given faces. `scale_in` and `scale_out` normalise inputs and outputs."""
+
+    net: MLP
+    faces: list
+    scale_in: np.ndarray
+    scale_out: float
+
+    @staticmethod
+    def create(faces: list, seed: int = 0, width: int | None = None) -> "SwarmA2":
+        w = width or widest_fitting(A2_INPUTS)
+        return SwarmA2(MLP([A2_INPUTS, w, w, 1], seed), list(faces), np.ones(A2_INPUTS), 1.0)
+
+    def _pad(self, u: np.ndarray) -> np.ndarray:
+        p = np.zeros((u.shape[0] + 2, u.shape[1] + 2))
+        p[1:-1, 1:-1] = u
+        for f in range(4):
+            if self.faces[f].kind in (ZERO_GRAD, ABSORBING):
+                p[_halo(f)] = p[_mirror(f)]
+            else:
+                p[_halo(f)] = self.faces[f].value
+        return p
+
+    def inputs(self, u: np.ndarray, q: np.ndarray | None) -> np.ndarray:
+        return patches(self._pad(u), q) / self.scale_in
+
+    def step(self, u: np.ndarray, q: np.ndarray | None = None) -> np.ndarray:
+        """One reference step of the estimate u (shape (ny, nx))."""
+        du, _ = self.net.forward(self.inputs(u, q))
+        new = u + (du[:, 0] * self.scale_out).reshape(u.shape)
+        for f in range(4):
+            if self.faces[f].kind == DIRICHLET:
+                p = self._pad(new)
+                p[_edge(p, f)] = self.faces[f].value
+                new = p[1:-1, 1:-1]
+        return new
+
+    def rollout(self, u: np.ndarray, k: int, sources=None) -> np.ndarray:
+        """The estimate k steps ahead; `sources(step)` gives the source density of each step (or None)."""
+        for t in range(k):
+            u = self.step(u, None if sources is None else sources(t))
+        return u
+
+    def inference_columns(self, n: int, s: int) -> dict:
+        """Measure C for one prediction step on an n x n grid cut into regions of side s, in gal's three columns
+        (total / central / largest edge region), with the values the largest region receives (measure D)."""
+        per_point = dense_flops(self.net.widths, 1)
+        layout = Layout(n, s, 1)
+        return {"total": n * n * per_point, "central": 0, "largest_edge": s * s * per_point,
+                "largest_edge_values_received": layout.largest_region_values(),
+                "parameters_per_device": self.net.parameters}
+
+
+def one_step_pairs(fields: list, sources: list, model: SwarmA2):
+    """Training pairs (inputs, targets) from consecutive fields of a trajectory: target is the change over one step."""
+    xs, ys = [], []
+    for t in range(len(fields) - 1):
+        xs.append(model.inputs(fields[t], sources[t]))
+        ys.append(((fields[t + 1] - fields[t]).reshape(-1, 1)) / model.scale_out)
+    return np.concatenate(xs), np.concatenate(ys)
