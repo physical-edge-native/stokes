@@ -1,10 +1,10 @@
 # First comparison: predicting heat and waves with one large model, a swarm of small models, and classical solvers
 
 Date: 2026-12-11 (aligned with gal's shared definitions on 2026-12-12, and with gal's merged record on 2026-12-14). Issue: [#15](https://github.com/physical-edge-native/stokes/issues/15). Written by an AI assistant
-(Claude Code) in a scheduled run. **Status: design record; working assumptions to be fixed.** Since pena-meta
-`decisions/2026-12-13-coordinator-decides-except-spending.md`, the coordinator fixes the measures, thresholds and pass
-conditions. Values marked *working assumption* are used until then; no result is reported before they are fixed, and
-none of them is changed after results are seen.
+(Claude Code) in a scheduled run. **Status: design record; measures, thresholds and pass conditions fixed by the coordinator on
+2026-12-14** (issue #29, under pena-meta `decisions/2026-12-13-coordinator-decides-except-spending.md`), before any
+measurement. None of them is changed after results are seen; a later change needs its own decision and a re-run of
+everything it affects.
 
 Sources of the decisions: pena-meta
 [`decisions/2026-12-11-dyne-as-partitioning-library.md`](https://github.com/physical-edge-native/pena-meta/blob/main/decisions/2026-12-11-dyne-as-partitioning-library.md)
@@ -17,8 +17,9 @@ Sources of the decisions: pena-meta
 ## 1. Questions and hypotheses
 
 Each hypothesis is a measurable statement with a threshold and the outcome that refutes it (gal's shared definitions,
-section 3). Thresholds marked *working assumption* are proposed here and fixed by the coordinator (pena-meta
-`decisions/2026-12-13-coordinator-decides-except-spending.md`) before any measurement. Either outcome is a result,
+section 3). The thresholds were **fixed by the coordinator on 2026-12-14** (issue #29, under pena-meta
+`decisions/2026-12-13-coordinator-decides-except-spending.md`), before any measurement; they are not changed after a
+result is seen, and a later change needs its own decision and a re-run of everything it affects. Either outcome is a result,
 reported with the same weight, including where the split or classical arms do worse. "Differ" is the rule of
 section 6 (at least five seeds, per-seed ranges not overlapping).
 
@@ -26,24 +27,28 @@ section 6 (at least five seeds, per-seed ranges not overlapping).
   neighbours, with a small global model above them, lower what one central computer (and its GPU) must carry, at the
   same prediction error?
   - *H1a*: at every horizon up to `k = 64` where the numerical errors of A3 and A1 do not differ, A3's central
-    column of measure C (multiply-adds per prediction step) is at most **1/10** of A1's (*working assumption*).
-    *Refuted* if the ratio is above 1/10 at any such horizon, or if A3's error differs from A1's (is larger) already
-    at `k = 1`.
+    column of measure C (multiply-adds per prediction step) is at most **1/10** of A1's.
+    - *Refuted if* at any horizon up to 64 where A3 and A1 do not differ, A3's central multiply-adds exceed 1/10 of
+      A1's, or if A3's error is larger than A1's (they differ) already at `k = 1`.
   - *H1b*: A2's error differs from (is larger than) A1's from some horizon `k* ≤ 64` on, with `k*` smaller for waves
     than for heat, and A3's error does not differ from A1's at `k*` (research note, section 3.3, item 2).
-    *Refuted* if A2 does not differ from A1 at any horizon up to 256 (no loss to recover), or if A3 differs from A1 at
-    `k*` (the global model does not recover the loss).
+    - *Refuted if* A2 does not differ from A1 at any horizon up to 256, or `k*` is not smaller for waves than for heat,
+      or A3 differs from A1 at `k*`.
   - *H1c*: the model of A2's and A3's largest edge region fits the reduced build of Dyne's `mlp-core` (at most 2048
     parameters, 256 input and output values), and that region receives at most **4·s** values per step (one border
-    point wide; `s` the region side). *Refuted* if either limit is exceeded by the arm as trained.
+    point wide; `s` the region side).
+    - *Refuted if* the trained model of the largest edge region exceeds 2048 parameters or 256 input or output values,
+      or that region receives more than `4·s` values in a step.
 - **G2-P.** Does a classical solver with a small learned correction need less training and a smaller model than an
   all-learned model, at the same prediction error?
   - *H2a*: at the equal-data and at the equal-computation reading points (section 4, measure 6), A5's error at
-    `k = 64` does not differ from, or is below, A1's and A2's, with at most **1/4** of their parameters (*working
-    assumption*). *Refuted* at a reading point if A5's error is larger (differs) or its parameters exceed 1/4.
+    `k = 64` does not differ from, or is below, A1's and A2's, with at most **1/4** of their parameters.
+    - *Refuted if*, at either reading point, A5's error at `k = 64` is larger than A1's or A2's (they differ), or A5
+      has more than 1/4 of their parameters.
   - *H2b*: with the scenario rule of measure 4 (regions holding no source), at least **50 %** of regions for heat and
-    at most that share for waves keep `e_num(64) ≤ ε` when solved classically (*working assumption*). *Refuted* for
-    heat if the share is below 50 %, and for the order if the wave share is the larger.
+    at most that share for waves keep `e_num(64) ≤ ε` when solved classically.
+    - *Refuted if* fewer than 50 % of heat regions keep `e_num(64) ≤ ε`, or the share for waves is larger than for
+      heat.
 - **GPU use saved by classical solving** (named in the 2026-12-11 decision): estimated from counts (measure G of gal's
   definitions; a bound, never a GPU measurement), as the central-side operations removed when the classically solved
   regions leave the learned model, minus the classical solver's own operations. Reported, no threshold.
@@ -112,27 +117,29 @@ questions were relayed by the coordinating agent in that pull request on 2026-12
 7. **delay of one prediction step in simulation steps**, counted exactly (gal); a time in milliseconds only as a marked
    upper-bound estimate. Wall-clock time is recorded for reference only and is not used for conclusions.
 
-*Working assumptions* (to be fixed by the maintainer at merge): horizons `k ∈ {1, 4, 16, 64, 256}` reference steps;
+*Fixed on 2026-12-14* (#29): horizons `k ∈ {1, 4, 16, 64, 256}` reference steps;
 `ε = 0.05` (5 % of the field's variation); fixed horizon for G2-P `k = 64`; equal-data point 100 epochs; equal-computation
 point the training multiply-adds that arm A1 uses in 100 epochs; reference devices and their peak rate and bandwidth
 chosen from published specifications in the issue that implements the counter, and proposed to the maintainer there.
 
 ## 5. Set-up
 
-As in the research note, section 6.1, with the maintainer's decision that sources are given (#2). *Working
-assumptions*: grids 128² and 256², regions 16² and 32²; 1000/100/100 trajectories of 2000 steps; sensors one per 8² or
+As in the research note, section 6.1, with the maintainer's decision that sources are given (#2). *Fixed on
+2026-12-14* (#29): grids 128² and 256², regions 16² and 32²; 1000/100/100 trajectories of 2000 steps; sensors one per 8² or
 16² points on a jittered lattice, without noise and with 1 % noise; heat at `r = 0.2`, waves at Courant number 0.5;
 **five training seeds per arm** (gal's minimum for "differ"); **the same number of hyperparameter trials for every
-learned arm** (gal; working assumption: 8 trials, on the validation set); no single training budget, but the two
+learned arm** (gal; 8 trials, on the validation set); no single training budget, but the two
 reading points of measure 6; a CI version on a 32² grid.
 
-**Model size, by a rule fixed in advance** (gal 1.5; *working assumption*): A2's and A3's local model, and A5's
+**Model size, by a rule fixed in advance** (gal 1.5; fixed by the coordinator on 2026-12-14, #29): A2's and A3's local model, and A5's
 correction, are the widest of a fixed family (two hidden layers of equal width) that fits `mlp-core`'s reduced build;
 A3's global model has at most 1/10 of A1's parameters; A1's width is the smallest of {32, 64, 128, 256} channels at
-which at least 3 of 5 seeds reach `e_num(64) ≤ ε` within the training limits (as gauss's width search). Parameters are
+which at least 3 of 5 seeds reach `e_num(64) ≤ ε` within the training limits (as gauss's width search). The search
+uses the same 8 hyperparameter trials per width as every other arm, and the search itself is reported (every width,
+every seed), so that the choice of A1 is visible (coordinator, #29). Parameters are
 reported for every arm.
 
-**Training limits** (gal section 3, validity 4; *working assumption*): 200 epochs and 8 hyperparameter trials per
+**Training limits** (gal section 3, validity 4; fixed on 2026-12-14, #29): 200 epochs and 8 hyperparameter trials per
 arm, the same for every learned arm. An arm that does not reach `ε` within them is reported as such; the limits are not
 raised after the fact.
 
@@ -171,9 +178,11 @@ Follows gal's merged shared definitions (`docs/design/2026-12-11-effect-study-de
 fairness conditions 1.1–1.7, measures Q, C, D, L, R, T and G, the rule for "differ", hypothesis conditions with
 thresholds, and reporting. Measures not reported, with the reason:
 
-- **E (energy)**: reported only for devices of the ESP32's class, from dyne's measurement of the energy per bit sent and
-  per computation once it is published; until then not reported.
-- **P (price)**: not reported until assumed prices are agreed (pena-meta decision of 2026-12-11, item 3).
+- **E (energy)**: not reported now. Once dyne's ESP32 measurement of the energy to send one bit and of one computation
+  exists (dyne#247), the counts of measures C and D for devices of that class are turned into energy with it, as the
+  pena-meta decision of 2026-12-11 plans.
+- **P (price)**: uses the prices agreed in dyne#314, with the date on which they were read stated next to every price
+  (pena-meta decision of 2026-12-11, item 3). Not reported for any device without an agreed price.
 - **B (blind spots)**: a perception measure; not applicable to field prediction.
 
 Where this record is more specific (horizons, `ε`, reading points, thresholds, model-size rule, number of trials), it
@@ -187,7 +196,10 @@ fixes its own details, as gal's record allows. No known difference from gal's re
    one comparison, was rejected because the arms would then differ in more than the architecture. Options considered:
    (a) a reference implementation in stokes checked against Dyne; (b) wait for additions to dyne; (c) heat through
    Dyne with host-side sources, waves by (a).
-2. **The working assumptions above** (`ε`, horizons, grid and data sizes, noise): the maintainer's to fix at merge.
+2. **The working assumptions** (`ε`, horizons, thresholds, model-size rule, training limits, grid and data sizes,
+   noise, robustness faults) — *fixed as written by the coordinator on 2026-12-14 (#29)*, with three additions: a
+   refuting outcome next to each hypothesis (section 1), the reported width search for A1 (section 5), and when E and P
+   will be reported (section 7).
 
 ## 9. Limits (simulation only)
 
