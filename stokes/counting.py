@@ -2,7 +2,8 @@
 
 Operations are floating-point operations on array elements: every element produced by an element-wise NumPy ufunc
 counts 1 (additions, multiplications, divisions, tanh, maximum, ...), and a matrix product (m x k) @ (k x n) counts
-2·m·n·k. Operations on Python scalars that do not depend on the grid (for example r = alpha·dt/h² once per step) are
+2·m·n·k, and a reduction (a sum over an axis) counts one per element folded in (input size − output size).
+Operations on Python scalars that do not depend on the grid (for example r = alpha·dt/h² once per step) are
 not counted in either way; they are a few per step whatever the grid size.
 
 Way 1, running: `count(fn)` runs NumPy code whose arrays are wrapped in `Counted`, and adds up what each ufunc call
@@ -39,6 +40,8 @@ class Counted(np.ndarray):
                 _TOTAL[0] += 2 * m * n * k * batch
             else:
                 _TOTAL[0] += int(np.size(result[0] if isinstance(result, tuple) else result))
+        elif method == "reduce":  # e.g. a sum over an axis: one addition per element folded in
+            _TOTAL[0] += int(np.size(args[0])) - int(np.size(result))
         if out is not None:
             return out[0] if len(out) == 1 else out
         if isinstance(result, np.ndarray):
