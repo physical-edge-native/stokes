@@ -1,10 +1,10 @@
 # First comparison: predicting heat and waves with one large model, a swarm of small models, and classical solvers
 
-Date: 2026-12-11 (aligned with gal's shared definitions on 2026-12-12). Issue: [#15](https://github.com/physical-edge-native/stokes/issues/15). Written by an AI assistant
-(Claude Code) in a scheduled run. **Status: draft design record.** The measures and pass conditions are fixed by the
-maintainer when this record is merged; no result is reported before that, and none of them is changed after results
-are seen. Values marked *working assumption* are the recommended options of the research note, used until the
-maintainer fixes them.
+Date: 2026-12-11 (aligned with gal's shared definitions on 2026-12-12, and with gal's merged record on 2026-12-14). Issue: [#15](https://github.com/physical-edge-native/stokes/issues/15). Written by an AI assistant
+(Claude Code) in a scheduled run. **Status: design record; working assumptions to be fixed.** Since pena-meta
+`decisions/2026-12-13-coordinator-decides-except-spending.md`, the coordinator fixes the measures, thresholds and pass
+conditions. Values marked *working assumption* are used until then; no result is reported before they are fixed, and
+none of them is changed after results are seen.
 
 Sources of the decisions: pena-meta
 [`decisions/2026-12-11-dyne-as-partitioning-library.md`](https://github.com/physical-edge-native/pena-meta/blob/main/decisions/2026-12-11-dyne-as-partitioning-library.md)
@@ -16,28 +16,37 @@ Sources of the decisions: pena-meta
 
 ## 1. Questions and hypotheses
 
-The hypotheses state what would be measured and in which direction a difference is *expected*; they are not claims.
-Either outcome is a result, including where the split or classical arms do worse.
+Each hypothesis is a measurable statement with a threshold and the outcome that refutes it (gal's shared definitions,
+section 3). Thresholds marked *working assumption* are proposed here and fixed by the coordinator (pena-meta
+`decisions/2026-12-13-coordinator-decides-except-spending.md`) before any measurement. Either outcome is a result,
+reported with the same weight, including where the split or classical arms do worse. "Differ" is the rule of
+section 6 (at least five seeds, per-seed ranges not overlapping).
 
 - **G1-P.** Does splitting the prediction into small per-region models that exchange values only with their
   neighbours, with a small global model above them, lower what one central computer (and its GPU) must carry, at the
   same prediction error?
-  - *H1a*: the central-side operations per prediction of the swarm + small global model arm are lower than those of
-    the one-large-model arm, at horizons where their errors do not differ (section 6).
-  - *H1b*: the swarm without a global model loses accuracy against the large model beyond a horizon set by region size
-    and the speed of the physics, earlier for waves than for heat; the small global model recovers part of that loss
-    (research note, section 3.3, item 2).
-  - *H1c*: the shared local model fits Dyne's microcontroller limits (reduced build of `mlp-core`), and the bytes each
-    device sends per step stay within the order of what Dyne's devices exchange today.
+  - *H1a*: at every horizon up to `k = 64` where the numerical errors of A3 and A1 do not differ, A3's central
+    column of measure C (multiply-adds per prediction step) is at most **1/10** of A1's (*working assumption*).
+    *Refuted* if the ratio is above 1/10 at any such horizon, or if A3's error differs from A1's (is larger) already
+    at `k = 1`.
+  - *H1b*: A2's error differs from (is larger than) A1's from some horizon `k* ≤ 64` on, with `k*` smaller for waves
+    than for heat, and A3's error does not differ from A1's at `k*` (research note, section 3.3, item 2).
+    *Refuted* if A2 does not differ from A1 at any horizon up to 256 (no loss to recover), or if A3 differs from A1 at
+    `k*` (the global model does not recover the loss).
+  - *H1c*: the model of A2's and A3's largest edge region fits the reduced build of Dyne's `mlp-core` (at most 2048
+    parameters, 256 input and output values), and that region receives at most **4·s** values per step (one border
+    point wide; `s` the region side). *Refuted* if either limit is exceeded by the arm as trained.
 - **G2-P.** Does a classical solver with a small learned correction need less training and a smaller model than an
   all-learned model, at the same prediction error?
-  - *H2a*: the classical + correction arm reaches the error threshold with fewer training operations and fewer
-    parameters than the all-learned arms.
-  - *H2b*: for heat, a sizeable share of regions (those without sources) can be solved classically without exceeding
-    the threshold; for waves, a smaller share.
-- **GPU use saved by classical solving** (named in the 2026-12-11 decision): estimated from counts, not measured on a
-  GPU, as the central-side operations removed when the classically solved regions leave the learned model, minus the
-  classical solver's own operations.
+  - *H2a*: at the equal-data and at the equal-computation reading points (section 4, measure 6), A5's error at
+    `k = 64` does not differ from, or is below, A1's and A2's, with at most **1/4** of their parameters (*working
+    assumption*). *Refuted* at a reading point if A5's error is larger (differs) or its parameters exceed 1/4.
+  - *H2b*: with the scenario rule of measure 4 (regions holding no source), at least **50 %** of regions for heat and
+    at most that share for waves keep `e_num(64) ≤ ε` when solved classically (*working assumption*). *Refuted* for
+    heat if the share is below 50 %, and for the order if the wave share is the larger.
+- **GPU use saved by classical solving** (named in the 2026-12-11 decision): estimated from counts (measure G of gal's
+  definitions; a bound, never a GPU measurement), as the central-side operations removed when the classically solved
+  regions leave the learned model, minus the classical solver's own operations. Reported, no threshold.
 
 ## 2. Inputs, pinned
 
@@ -47,6 +56,8 @@ Either outcome is a result, including where the split or classical arms do worse
 | 2D wave solver | dyne `crates/wave2d-actor` | same | explicit, Courant number `≤ 1/√2`; fixed, zero-gradient and absorbing faces. Source terms since dyne#320 (`+ dt²·q`, half of it on the first step); **no entry point to set a value or nudge** (read for #23) |
 | Model limits | dyne `crates/mlp-core` | same | reduced build: 2048 parameters, 256 input and output values; 256 values per layer; 16 layers |
 | Error bound for mixed regions | dyne issue 197 | same | used by check V8 |
+| Shared definitions | gal `docs/design/2026-12-11-effect-study-definitions.md` | `c994f01` (merged 2026-12-13, gal#18) | sections 1 to 5 are followed; differences are stated in section 7 |
+| Machine | stated with every result | — | processor, threads, operating system, Python, NumPy and Rust versions (gal 1.7) |
 
 Because, at the first pin, neither solver took a source term and the wave solver cannot be nudged, stokes keeps a small
 reference implementation of the same stencils in its own code (section 8, question 1, answered by the coordinator on
@@ -113,7 +124,22 @@ assumptions*: grids 128² and 256², regions 16² and 32²; 1000/100/100 traject
 16² points on a jittered lattice, without noise and with 1 % noise; heat at `r = 0.2`, waves at Courant number 0.5;
 **five training seeds per arm** (gal's minimum for "differ"); **the same number of hyperparameter trials for every
 learned arm** (gal; working assumption: 8 trials, on the validation set); no single training budget, but the two
-reading points of measure 6; parameters reported, not equalised; a CI version on a 32² grid.
+reading points of measure 6; a CI version on a 32² grid.
+
+**Model size, by a rule fixed in advance** (gal 1.5; *working assumption*): A2's and A3's local model, and A5's
+correction, are the widest of a fixed family (two hidden layers of equal width) that fits `mlp-core`'s reduced build;
+A3's global model has at most 1/10 of A1's parameters; A1's width is the smallest of {32, 64, 128, 256} channels at
+which at least 3 of 5 seeds reach `e_num(64) ≤ ε` within the training limits (as gauss's width search). Parameters are
+reported for every arm.
+
+**Training limits** (gal section 3, validity 4; *working assumption*): 200 epochs and 8 hyperparameter trials per
+arm, the same for every learned arm. An arm that does not reach `ε` within them is reported as such; the limits are not
+raised after the fact.
+
+**Robustness (measure R)**: with the seeded virtual network, message loss 0, 10 and 30 %, extra delay of 0, 1 and 2
+steps, and one region's device stopping for 100 steps and coming back. Classical regions follow Dyne's rules for a
+device leaving (pena-meta `contracts.md`); learned regions use the last values received. Reported as measure 1 under
+each fault.
 
 ## 6. Pass conditions
 
@@ -130,7 +156,10 @@ result is reported, and:
 - **G2-P** is answered at the equal-data and the equal-computation points (measure 6): whether A5 (and A4) differ from
   the all-learned arms in error and in parameters, with the share of classical regions; and the training operations to
   reach `ε`, alongside.
-- Every configuration run is reported, strong and weak results alike.
+- Every configuration and every seed run is reported, strong and weak results alike; results are given as the median
+  and the range (lowest to highest seed); each number is marked measured (in simulation), counted, bound or estimate.
+- Validity also needs: counts (measures 2 and 5) reproduced exactly by two methods (V3), repeated runs on one machine
+  identical, and training within the stated limits (section 5).
 
 Addition for this record: **V9** — stokes's reference implementation (section 2) equals Dyne's heat and wave
 components bit for bit on source-free runs with the same grid, faces and steps, at the pinned commit, in CI. It passes
@@ -138,12 +167,17 @@ before any result is reported. (Implemented in #17.)
 
 ## 7. Alignment with gal
 
-Aligned on 2026-12-12 with gal's shared definitions (gal pull request #18) as relayed in that pull request: the rule for
-"differ", training on two axes read at pre-stated points, equal hyperparameter trials, inference in three columns,
-classical regions counting inference only, and delay in steps. This session read them on the pull request's page; if
-the merged version of gal's record differs, this record follows the merged version in its own pull request. Where this
-record is more specific (horizons, `ε`, reading points, number of trials), it fixes its own details, as gal's record
-allows.
+Follows gal's merged shared definitions (`docs/design/2026-12-11-effect-study-definitions.md`, gal `c994f01`):
+fairness conditions 1.1–1.7, measures Q, C, D, L, R, T and G, the rule for "differ", hypothesis conditions with
+thresholds, and reporting. Measures not reported, with the reason:
+
+- **E (energy)**: reported only for devices of the ESP32's class, from dyne's measurement of the energy per bit sent and
+  per computation once it is published; until then not reported.
+- **P (price)**: not reported until assumed prices are agreed (pena-meta decision of 2026-12-11, item 3).
+- **B (blind spots)**: a perception measure; not applicable to field prediction.
+
+Where this record is more specific (horizons, `ε`, reading points, thresholds, model-size rule, number of trials), it
+fixes its own details, as gal's record allows. No known difference from gal's record.
 
 ## 8. Open questions
 
