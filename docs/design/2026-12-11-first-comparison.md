@@ -131,6 +131,19 @@ As in the research note, section 6.1, with the maintainer's decision that source
 learned arm** (gal; 8 trials, on the validation set); no single training budget, but the two
 reading points of measure 6; a CI version on a 32² grid.
 
+**Harness choices** (fixed by the coordinator on 2026-12-15 before any measurement, issue #33,
+[comment](https://github.com/physical-edge-native/stokes/issues/33#issuecomment-7742547888); implemented in
+`stokes/harness.py`, #34):
+
+- **Nudging**: every arm that nudges uses Dyne's rule `u ← u + γ·(y − u)` at every sensor and step, with **γ = 0.5**.
+  A sensitivity check with γ = 0.1 and γ = 1.0 is reported **on the classical reference only**, to show how much the
+  classical arms' numbers depend on γ without multiplying the training runs.
+- **Start estimate**: for every arm, a uniform field at the mean of the first sensor readings. The true initial field
+  is not used, because a deployment does not have it.
+- **Hyperparameter trials**: the grid learning rate ∈ {1e-3, 3e-3, 1e-2, 3e-2} × batch size ∈ {256, 1024}, the same 8
+  trials for every learned arm (and for each width of A1's search). **All 8 trials are reported** per arm, not only
+  the best.
+
 **Model size, by a rule fixed in advance** (gal 1.5; fixed by the coordinator on 2026-12-14, #29): A2's and A3's local model, and A5's
 correction, are the widest of a fixed family (two hidden layers of equal width) that fits `mlp-core`'s reduced build;
 A3's global model has at most 1/10 of A1's parameters; A1's width is the smallest of {32, 64, 128, 256} channels at
