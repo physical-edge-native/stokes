@@ -90,6 +90,31 @@ class FieldArm:
         return state.copy()
 
 
+@dataclass
+class HistoryArm:
+    """Wraps a predictor whose input is the last `levels` fields (`step(history, q) -> field`), such as A1, or A2 for
+    waves. The state is that history, newest first; nudging changes the newest field only."""
+
+    predictor: object
+    levels: int
+
+    def start(self, u):
+        u = np.array(u, dtype=np.float64)
+        return tuple(u.copy() for _ in range(self.levels))
+
+    def step(self, state, q):
+        return (self.predictor.step(state, q),) + state[:-1]
+
+    def field(self, state):
+        return state[0]
+
+    def nudge(self, state, positions, readings, gamma):
+        return (nudge(state[0], positions, readings, gamma),) + state[1:]
+
+    def copy(self, state):
+        return tuple(s.copy() for s in state)
+
+
 def e_num(pred: np.ndarray, ref: np.ndarray) -> float:
     """Numerical error, normalised by the reference field's variation about its mean (design record, measure 1)."""
     spread = np.linalg.norm(ref - ref.mean())

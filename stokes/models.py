@@ -212,3 +212,74 @@ def one_step_pairs(fields: list, sources: list, model: SwarmA2):
         xs.append(model.inputs(fields[t], sources[t]))
         ys.append(((fields[t + 1] - fields[t]).reshape(-1, 1)) / model.scale_out)
     return np.concatenate(xs), np.concatenate(ys)
+
+
+# ---------- arm A1: one large model over the whole grid ----------
+
+A1_WIDTHS = (32, 64, 128, 256)  # the width search fixed in the design record (#29, amended on #37)
+
+
+def history_inputs(history: tuple, q: np.ndarray | None) -> np.ndarray:
+    """One row: the last L fields of the estimate (newest first), flattened, then the source density."""
+    n2 = history[0].size
+    parts = [np.asarray(h, dtype=np.float64).reshape(-1) for h in history]
+    parts.append(np.zeros(n2) if q is None else np.asarray(q, dtype=np.float64).reshape(-1))
+    return np.concatenate(parts)[None, :]
+
+
+@dataclass
+class GlobalA1:
+    """A1 (design record, section 3): one dense network over the whole n x n grid. Inputs: the last `levels` fields of
+    the estimate and the given source density ((levels + 1)·n² values); output: the change of the field over one
+    reference step (n² values). Everything runs on the central computer; the devices only send sensor readings."""
+
+    net: MLP
+    faces: list
+    n: int
+    levels: int
+    scale_in: np.ndarray
+    scale_out: float
+
+    @staticmethod
+    def create(n: int, faces: list, width: int, levels: int = 1, seed: int = 0) -> "GlobalA1":
+        n_in = (levels + 1) * n * n
+        net = MLP([n_in, width, width, n * n], seed)
+        return GlobalA1(net, list(faces), n, levels, np.ones(n_in), 1.0)
+
+    def inputs(self, history: tuple, q: np.ndarray | None) -> np.ndarray:
+        return history_inputs(history[: self.levels], q) / self.scale_in
+
+    def step(self, history: tuple, q: np.ndarray | None = None) -> np.ndarray:
+        du, _ = self.net.forward(self.inputs(history, q))
+        new = history[0] + (du[0] * self.scale_out).reshape(self.n, self.n)
+        for f in range(4):
+            if self.faces[f].kind == DIRICHLET:
+                p = np.zeros((self.n + 2, self.n + 2))
+                p[1:-1, 1:-1] = new
+                p[_edge(p, f)] = self.faces[f].value
+                new = p[1:-1, 1:-1]
+        return new
+
+    def inference_columns(self, sensors: int) -> dict:
+        """Measure C in gal's three columns (all central) and measure D: per step the central computer receives the
+        sensor readings (the source parameters are given to every arm alike and are not counted)."""
+        total = dense_flops(self.net.widths, 1)
+        return {"total": total, "central": total, "largest_edge": 0, "values_to_central": sensors,
+                "parameters_central": self.net.parameters}
+
+
+def history_pairs(fields: list, sources: list, model, levels: int):
+    """Training pairs for a predictor whose input is the last `levels` fields: target is the change over one step."""
+    xs, ys = [], []
+    for t in range(levels - 1, len(fields) - 1):
+        hist = tuple(fields[t - i] for i in range(levels))
+        xs.append(model.inputs(hist, sources[t]))
+        ys.append(((fields[t + 1] - fields[t]).reshape(1, -1)) / model.scale_out)
+    return np.concatenate(xs), np.concatenate(ys)
+
+
+def fit_scale(raw: np.ndarray) -> np.ndarray:
+    """Per-input scale from training inputs: the standard deviation, or 1 where an input never varies (for example
+    points on a fixed face), so that constant inputs are not blown up."""
+    sd = raw.std(axis=0)
+    return np.where(sd > 0.0, sd, 1.0)
