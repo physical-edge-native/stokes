@@ -96,7 +96,7 @@ class SwarmA2Tests(unittest.TestCase):
             a2 = models.SwarmA2.create(s.faces(), seed=5, width=8)
             a2.scale_out = float(np.std(np.diff(np.stack(fields), axis=0))) or 1.0
             raw = np.concatenate([a2.inputs(f, q) for f, q in zip(fields[:-1], srcs)])
-            a2.scale_in = raw.std(axis=0) + 1e-12
+            a2.scale_in = models.fit_scale(raw)
             x, y = models.one_step_pairs(fields, srcs, a2)
             opt = models.Adam(lr=1e-2)
             first = models.train_step(a2.net, opt, x, y)
