@@ -146,15 +146,34 @@ reading points of measure 6; a CI version on a 32² grid.
 
 **Model size, by a rule fixed in advance** (gal 1.5; fixed by the coordinator on 2026-12-14, #29): A2's and A3's local model, and A5's
 correction, are the widest of a fixed family (two hidden layers of equal width) that fits `mlp-core`'s reduced build;
-A3's global model has at most 1/10 of A1's parameters; A1's width is the smallest of {32, 64, 128, 256} channels at
-which at least 3 of 5 seeds reach `e_num(64) ≤ ε` within the training limits (as gauss's width search). The search
-uses the same 8 hyperparameter trials per width as every other arm, and the search itself is reported (every width,
-every seed), so that the choice of A1 is visible (coordinator, #29). Parameters are
+A3's global model has at most 1/10 of A1's parameters; A1's width is the smallest of {32, 64, 128, 256} at which the
+best of its 8 trials, on one seed, reaches `e_num(64) ≤ ε` within the training limits; that width is then run with 5
+seeds. The search uses the same 8 trials per width as every other arm and is reported in full (every width, every
+trial), so that the choice of A1 is visible (coordinator, #29, amended on #37: one seed per width, five for the chosen
+width). Parameters are
 reported for every arm.
 
 **Training limits** (gal section 3, validity 4; fixed on 2026-12-14, #29): 200 epochs and 8 hyperparameter trials per
 arm, the same for every learned arm. An arm that does not reach `ε` within them is reported as such; the limits are not
 raised after the fact.
+
+**Training protocol for a CPU** (fixed by the coordinator on 2026-12-16 before any measurement, issue #37,
+[comment](https://github.com/physical-edge-native/stokes/issues/37#issuecomment-7749317000); it replaces "train on 128² and 256²" and "5 seeds × 8 trials per arm" above):
+
+- **Training sample**: per epoch, the same fixed sample for every arm: **50 training trajectories × 20 time steps**
+  (1000 field samples), drawn once with a fixed, published seed. Validation and test sets stay as above (100
+  trajectories each). Reason: at the full training set, one A2 epoch on 128² measured about half a day on the CPU this
+  work runs on (#37), so 200 epochs were out of reach.
+- **Grid**: training and tuning on **128² only**. Results on 256² are **transfer results** without retraining (test
+  shift (b)) and are labelled so.
+- **Trials and seeds**: the 8 trials on **one seed**; the chosen trial then with **5 seeds** (8 + 5 runs per arm). All 8
+  trials are reported. A1's width search follows the same rule.
+- **Sample-size check**: A1 and A2 are also trained once (one seed, the chosen settings) on **2× the sample** (100 × 20).
+  If their errors move by more than the spread of their 5 seeds, the comparison is reported as data-limited at this
+  size.
+- **No rented GPU** (spending; not needed for this comparison).
+- **Estimated cost**: about 130 CPU hours for a full pass (13 runs × about 1 h × 5 arms × 2 fields), about 1.5 days of
+  wall-clock time on 4 cores; an estimate from the measured rate of 8.7 GFLOP/s for A2's training step (#37).
 
 **Robustness (measure R)**: with the seeded virtual network, message loss 0, 10 and 30 %, extra delay of 0, 1 and 2
 steps, and one region's device stopping for 100 steps and coming back. Classical regions follow Dyne's rules for a
