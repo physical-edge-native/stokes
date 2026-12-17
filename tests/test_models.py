@@ -109,3 +109,35 @@ class SwarmA2Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SwarmA2WaveTests(unittest.TestCase):
+    def test_two_levels_inputs_and_width(self):
+        self.assertEqual(models.SwarmA2.n_inputs(2), 19)
+        w = models.widest_fitting(19)
+        self.assertLessEqual(models.two_layer_params(19, w), models.MLP_CORE_REDUCED_PARAMS)
+        self.assertGreater(models.two_layer_params(19, w + 1), models.MLP_CORE_REDUCED_PARAMS)
+        a2 = models.SwarmA2.create([Face(ZERO_GRAD)] * 4, levels=2)
+        self.assertEqual(a2.net.widths, [19, w, w, 1])
+        cur, prev = np.arange(12.0).reshape(3, 4), -np.arange(12.0).reshape(3, 4)
+        x = a2.inputs((cur, prev), np.full((3, 4), 7.0))
+        self.assertEqual(x.shape, (12, 19))
+        np.testing.assert_array_equal(x[5, :9], cur[0:3, 0:3].reshape(-1))
+        np.testing.assert_array_equal(x[5, 9:18], prev[0:3, 0:3].reshape(-1))
+        self.assertTrue(np.all(x[:, 18] == 7.0))
+        with self.assertRaises(ValueError):
+            a2.inputs(cur, None)
+
+    def test_one_level_unchanged(self):
+        a2 = models.SwarmA2.create([Face(ZERO_GRAD)] * 4, seed=3, width=5)
+        u = np.random.default_rng(0).random((4, 5))
+        np.testing.assert_array_equal(a2.step(u), a2.step((u,)))
+
+    def test_wave_forecast_through_evaluate(self):
+        from stokes import harness
+        s = data.scenario("wave", 13, 40, 2, "test", 0)
+        fields, pos = list(data.trajectory(s)), data.sensors(13, 4, 2)
+        a2 = models.SwarmA2.create(s.faces(), seed=1, width=6, levels=2)
+        err = harness.evaluate(harness.HistoryArm(a2, 2), s, fields, pos, starts=[20], horizons=(1, 4))
+        self.assertEqual(sorted(err), [1, 4])
+        self.assertEqual(a2.inference_columns(128, 16)["largest_edge_values_received"], 64)

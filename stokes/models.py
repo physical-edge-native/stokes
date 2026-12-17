@@ -25,7 +25,7 @@ from stokes.stencils import ABSORBING, DIRICHLET, ZERO_GRAD, Face, _edge, _halo,
 
 MLP_CORE_REDUCED_PARAMS = 2048  # Dyne mlp-core, reduced build for microcontrollers
 MLP_CORE_REDUCED_IO = 256
-A2_INPUTS = 10  # 3 x 3 neighbourhood + source
+A2_INPUTS = 10  # 3 x 3 neighbourhood + source, for one time level (heat)
 
 
 def two_layer_params(n_in: int, w: int, n_out: int = 1) -> int:
@@ -153,17 +153,26 @@ def patches(u_padded: np.ndarray, q: np.ndarray | None) -> np.ndarray:
 
 @dataclass
 class SwarmA2:
-    """A2's predictor on a grid with the given faces. `scale_in` and `scale_out` normalise inputs and outputs."""
+    """A2's predictor on a grid with the given faces. `levels` is the number of time levels it sees (1 for heat, 2 for
+    waves, which need the previous field too): its input at a point is the 3 x 3 neighbourhood of each of the last
+    `levels` fields and the source density (9·levels + 1 values). `scale_in` and `scale_out` normalise inputs and
+    outputs. `step` takes the current field, or the history (newest first) when `levels` > 1."""
 
     net: MLP
     faces: list
     scale_in: np.ndarray
     scale_out: float
+    levels: int = 1
 
     @staticmethod
-    def create(faces: list, seed: int = 0, width: int | None = None) -> "SwarmA2":
-        w = width or widest_fitting(A2_INPUTS)
-        return SwarmA2(MLP([A2_INPUTS, w, w, 1], seed), list(faces), np.ones(A2_INPUTS), 1.0)
+    def n_inputs(levels: int) -> int:
+        return 9 * levels + 1
+
+    @staticmethod
+    def create(faces: list, seed: int = 0, width: int | None = None, levels: int = 1) -> "SwarmA2":
+        n_in = SwarmA2.n_inputs(levels)
+        w = width or widest_fitting(n_in)
+        return SwarmA2(MLP([n_in, w, w, 1], seed), list(faces), np.ones(n_in), 1.0, levels)
 
     def _pad(self, u: np.ndarray) -> np.ndarray:
         p = np.zeros((u.shape[0] + 2, u.shape[1] + 2))
@@ -175,13 +184,24 @@ class SwarmA2:
                 p[_halo(f)] = self.faces[f].value
         return p
 
-    def inputs(self, u: np.ndarray, q: np.ndarray | None) -> np.ndarray:
-        return patches(self._pad(u), q) / self.scale_in
+    def _history(self, u) -> tuple:
+        hist = u if isinstance(u, tuple) else (u,)
+        if len(hist) < self.levels:
+            raise ValueError(f"A2 with {self.levels} levels needs that many fields")
+        return hist[: self.levels]
 
-    def step(self, u: np.ndarray, q: np.ndarray | None = None) -> np.ndarray:
-        """One reference step of the estimate u (shape (ny, nx))."""
+    def inputs(self, u, q: np.ndarray | None) -> np.ndarray:
+        hist = self._history(u)
+        cols = [patches(self._pad(h), None)[:, :9] for h in hist]
+        n = hist[0].size
+        cols.append((np.zeros(n) if q is None else np.asarray(q, dtype=np.float64).reshape(-1))[:, None])
+        return np.concatenate(cols, axis=1) / self.scale_in
+
+    def step(self, u, q: np.ndarray | None = None) -> np.ndarray:
+        """One reference step; returns the new current field (shape (ny, nx))."""
+        cur = self._history(u)[0]
         du, _ = self.net.forward(self.inputs(u, q))
-        new = u + (du[:, 0] * self.scale_out).reshape(u.shape)
+        new = cur + (du[:, 0] * self.scale_out).reshape(cur.shape)
         for f in range(4):
             if self.faces[f].kind == DIRICHLET:
                 p = self._pad(new)
@@ -201,6 +221,8 @@ class SwarmA2:
         per_point = dense_flops(self.net.widths, 1)
         layout = Layout(n, s, 1)
         return {"total": n * n * per_point, "central": 0, "largest_edge": s * s * per_point,
+                # with two levels, the previous level's border was received in the step before and is kept,
+                # so a region still receives one border of the current field per step
                 "largest_edge_values_received": layout.largest_region_values(),
                 "parameters_per_device": self.net.parameters}
 
