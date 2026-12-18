@@ -13,13 +13,31 @@ def heat_case(n=17, steps=80, index=0):
 
 
 class EvaluationTests(unittest.TestCase):
-    def test_reference_arm_from_the_true_field_has_zero_error(self):
-        s, fields, _ = heat_case()
+    def test_reference_arm_is_exact_only_on_its_own_grid(self):
+        # On truth computed on the comparison grid itself (refine 1), the classical stencil is exact; on the 2x finer
+        # truth of the design record (#45) it is not, so a learned correction has something to learn.
+        s, _, _ = heat_case()
         arm = harness.ReferenceArm(s)
-        st = arm.start(fields[0])
+        own = list(data.trajectory(s, refine=1))
+        st = arm.start(own[0])
         for t in range(26):
             st = arm.step(st, s.source_field(t))
-        self.assertEqual(harness.e_num(arm.field(st), fields[26]), 0.0)
+        self.assertEqual(harness.e_num(arm.field(st), own[26]), 0.0)
+
+    def test_classical_step_is_not_exact_against_the_finer_truth(self):
+        # Condition 3 of the coordinator's decision on #45: the flaw (classical solver = data generator) must not
+        # come back silently. One classical step from the true field, against the finer truth, errs above rounding.
+        for kind in ("heat", "wave"):
+            s = data.scenario(kind, 17, 40, 3, "test", 2)
+            fine = list(data.trajectory(s))
+            arm = harness.ReferenceArm(s)
+            st = arm.start(fine[20])
+            if kind == "wave":  # continue from two true levels, past the start step
+                st.p[1:-1, 1:-1] = fine[19]
+                st.steps = 1
+            st = arm.step(st, s.source_field(20))
+            err = harness.e_num(arm.field(st), fine[21])
+            self.assertGreater(err, 1e-8, kind)
 
     def test_wave_reference_and_a_field_arm_run_through_evaluate(self):
         s = data.scenario("wave", 17, 60, 3, "test", 1)

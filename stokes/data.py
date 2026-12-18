@@ -24,6 +24,7 @@ import numpy as np
 from stokes.stencils import ABSORBING, DIRICHLET, ZERO_GRAD, Face, Heat2D, Wave2D
 
 SPLITS = {"train": 0, "validation": 1, "test": 2}
+REFINE = 2  # truth from a 2x finer reference (design record, #45)
 HEAT_R = 0.2  # r = alpha dt / h^2, below the limit 1/4
 WAVE_COURANT = 0.5  # nu = c dt / h, below the limit 1/sqrt(2)
 
@@ -72,10 +73,23 @@ def _round_half_away(v: np.ndarray | float):
 @dataclass
 class Scenario:
     kind: str  # "heat" or "wave"
-    n: int  # grid points per side
+    n: int  # grid points per side of the comparison grid
     steps: int
-    initial: np.ndarray
+    modes: list  # initial field: (amplitude, k, l) of amplitude·cos(lπy)·cos(kπx); empty for a field at rest
     sources: list = field(default_factory=list)
+    refine: int = REFINE  # the truth is computed on a grid this many times finer (design record, #45)
+
+    def initial_on(self, n: int) -> np.ndarray:
+        """The initial field on an n x n grid of the unit square (any resolution, from the same modes)."""
+        g = np.arange(n) / (n - 1)
+        u = np.zeros((n, n))
+        for amp, k, l in self.modes:
+            u += amp * np.outer(np.cos(l * math.pi * g), np.cos(k * math.pi * g))
+        return u
+
+    @property
+    def initial(self) -> np.ndarray:
+        return self.initial_on(self.n)
 
     @property
     def h(self) -> float:
@@ -143,14 +157,11 @@ def scenario(kind: str, n: int, steps: int, master_seed: int, split: str, index:
     if kind not in ("heat", "wave"):
         raise ValueError("kind is 'heat' or 'wave'")
     rng = rng_for(master_seed, split, index)
-    g = np.arange(n) / (n - 1)
+    modes = []
     if kind == "heat":  # a few low Fourier modes
-        initial = np.zeros((n, n))
         for _ in range(3):
             k, l = rng.integers(0, 4, size=2)
-            initial += rng.normal(0.0, 0.5) * np.outer(np.cos(l * math.pi * g), np.cos(k * math.pi * g))
-    else:  # at rest
-        initial = np.zeros((n, n))
+            modes.append((float(rng.normal(0.0, 0.5)), int(k), int(l)))
     dt = HEAT_R * (1.0 / (n - 1)) ** 2 if kind == "heat" else WAVE_COURANT / (n - 1)
     duration = steps * dt
     sources = []
@@ -171,19 +182,37 @@ def scenario(kind: str, n: int, steps: int, master_seed: int, split: str, index:
             t1 = min(steps, t0 + int(rng.integers(steps // 8 + 1, steps // 2 + 2)))
             sources.append(Source(x0, y0, vx, vy, amp, sigma, freq, t0, t1))
             t0 = t1 + int(rng.integers(steps // 8 + 1, steps // 3 + 2))
-    return Scenario(kind=kind, n=n, steps=steps, initial=initial, sources=sources)
+    return Scenario(kind=kind, n=n, steps=steps, modes=modes, sources=sources)
 
 
-def trajectory(s: Scenario) -> Iterator[np.ndarray]:
-    """Yields the field at steps 0..steps (a copy each time), generated with the reference stencils."""
-    if s.kind == "heat":
-        m = Heat2D(s.initial, s.faces(), s.h, 1.0, s.dt)
-    else:
-        m = Wave2D(s.initial, s.faces(), s.h, 1.0, s.dt)
-    yield m.interior()
-    for step in range(s.steps):
-        m.step(source=s.source_field(step))
-        yield m.interior()
+def fine_steps_per_step(kind: str, refine: int) -> int:
+    """Fine time steps per comparison step that keep r = 0.2 (heat: refine²) or Courant 0.5 (waves: refine)."""
+    return refine * refine if kind == "heat" else refine
+
+
+def trajectory(s: Scenario, refine: int | None = None) -> Iterator[np.ndarray]:
+    """Yields the true field at comparison steps 0..steps on the comparison grid (a copy each time).
+
+    The truth is computed with the reference stencils on a grid `refine` times finer in space (spacing h/refine,
+    (n − 1)·refine + 1 points per side), with the time step that keeps r = 0.2 (heat) or Courant 0.5 (waves), the same
+    faces and the same sources (their active steps scaled to fine steps), and sampled onto the comparison grid by
+    injection at coincident points (design record, #45). `refine = 1` computes it on the comparison grid itself."""
+    r = s.refine if refine is None else refine
+    nf = (s.n - 1) * r + 1
+    hf = 1.0 / (nf - 1)
+    sub = fine_steps_per_step(s.kind, r)
+    dtf = s.dt / sub
+    fine_sources = [Source(x.x0, x.y0, x.vx, x.vy, x.amp, x.sigma, x.freq, x.on * sub, x.off * sub) for x in s.sources]
+    cls = Heat2D if s.kind == "heat" else Wave2D
+    m = cls(s.initial_on(nf), s.faces(), hf, 1.0, dtf)
+    yield m.interior()[::r, ::r].copy()
+    fstep = 0
+    for _ in range(s.steps):
+        for _ in range(sub):
+            q = source_density(fine_sources, nf, nf, hf, dtf, fstep) if fine_sources else None
+            m.step(source=q)
+            fstep += 1
+        yield m.interior()[::r, ::r].copy()
 
 
 def sensors(n: int, spacing: int, master_seed: int) -> np.ndarray:

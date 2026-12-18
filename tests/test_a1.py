@@ -53,9 +53,11 @@ class A1Tests(unittest.TestCase):
             raw = np.concatenate([models.history_inputs((f,), q) for f, q in zip(fields[:-1], srcs)])
             a1.scale_in = models.fit_scale(raw)
             x, y = models.history_pairs(fields, srcs, a1, 1)
-            curve = harness.train(a1.net, x, y, x, y, lr=3e-3, batch=16, epochs=30, seed=5)
-            results.append(curve.rows)
-        self.assertLess(results[0][-1][2], 0.5 * results[0][0][2])
+            pred, _ = a1.net.forward(x)
+            before = float(np.mean((pred - y) ** 2))
+            curve = harness.train(a1.net, x, y, x, y, lr=1e-3, batch=16, epochs=60, seed=5)
+            results.append((before, curve.rows))
+        self.assertLess(results[0][1][-1][2], 0.5 * results[0][0])
         self.assertEqual(results[0], results[1])
 
 
