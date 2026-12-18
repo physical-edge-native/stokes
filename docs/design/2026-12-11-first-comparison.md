@@ -49,6 +49,25 @@ section 6 (at least five seeds, per-seed ranges not overlapping).
     at most that share for waves keep `e_num(64) ≤ ε` when solved classically.
     - *Refuted if* fewer than 50 % of heat regions keep `e_num(64) ≤ ε`, or the share for waves is larger than for
       heat.
+- **G2 (dyne's research question, pena-meta `decisions/2026-12-18-dyne-structure-and-placement-goals.md`, section 2).**
+  On small computers spread through a space, do models that exchange values only with their physical neighbours fit
+  better than a transformer that sees everything? Compared: the graph network (A2, and A3 as its variant with one
+  central summary), the transformer (A6) and the classical solver (A4, A5, R). Fixed by the coordinator on 2026-12-19
+  (#47, [comment](https://github.com/physical-edge-native/stokes/issues/47#issuecomment-7836092131)). **Which architecture is better is not a pass condition; there is no claim of beating a
+  transformer.**
+  - *H3a*: A2's model on the largest edge region fits `mlp-core`'s reduced build (2048 parameters, 256 inputs and
+    outputs) and receives at most `4·s` values per step; A6, split one token per device, needs more values per device
+    and step than A2 (every device receives every other token's keys and values in every layer).
+    - *Refuted if* A2 exceeds those limits, or A6 split one token per device needs no more values per device than A2.
+  - *H3b*: at each horizon up to 64, whether A2's error against the 2× finer reference differs from A6's (gal's rule).
+    Reported both ways; no direction is a pass condition. The result is the horizon from which they differ, if any.
+  - *H3c*: A6 placed on one central computer has a central column of measure C at least **10×** A2's largest edge
+    region per step.
+    - *Refuted if* the ratio is below 10.
+  - *H3d* (dyne's part): A2's trained model, exported to Dyne's model file (`.dynm`), run split over Dyne's devices on a
+    CPU, equals Dyne's single-device run bit for bit.
+    - *Refuted if* any value differs. Dyne's run against stokes's NumPy run is compared with a tolerance fixed in this
+      record before the run (section 6), because the two order operations differently.
 - **GPU use saved by classical solving** (named in the 2026-12-11 decision): estimated from counts (measure G of gal's
   definitions; a bound, never a GPU measurement), as the central-side operations removed when the classically solved
   regions leave the learned model, minus the classical solver's own operations. Reported, no threshold.
@@ -89,6 +108,7 @@ sources with Dyne's is a separate issue:
 | A3 swarm + small global model | G1-P | A2 plus a small global model that receives a coarse summary of every region and returns a correction |
 | A4 swarm with classical regions | G2-P | A2 with some regions solved by finite differences (no correction); chosen by both rules of research note metric 4 |
 | A5 classical + learned correction | G2-P | finite differences on every region plus a small learned correction (#2, coordinator, 2026-12-03) |
+| A6 transformer | G2 | a transformer over **region tokens**: one token per 16² region (64 tokens on 128²), each embedding its region's field(s) and source density; 2 layers of full self-attention, so every token sees the whole field in each layer; a linear map back to the region's points. Region tokens, not point tokens: point tokens would need about 16,384² attention values per layer, outside the CPU protocol (#47). Width by a rule fixed in advance: the smallest of {16, 32, 64, 128} whose best trial (one seed) reaches `e_num(64) ≤ ε`, then 5 seeds (as A1) |
 | C whole-and-split control | G1-P | one message-passing model run on one machine and split over regions (#2, coordinator, 2026-12-08) |
 | R reference | all | finite differences on the whole grid; a numerical reference, not a competitor |
 
@@ -222,6 +242,13 @@ result is reported, and:
 - Validity also needs: counts (measures 2 and 5) reproduced exactly by two methods (V3), repeated runs on one machine
   identical, and training within the stated limits (section 5).
 
+- **G2** is answered from the same runs: H3a (fit and values per device), H3b (the horizon from which A2 and A6 differ,
+  either way), H3c (central load ratio), H3d (dyne's bit-exact split). Which is better is not a pass condition.
+- **V10**: A6's forward pass, attention included, and its training operations are counted two ways that agree exactly.
+- **V11** (dyne): Dyne's split run of A2 equals Dyne's single-device run bit for bit. Tolerance for Dyne against stokes's
+  NumPy run of the same model: at most **1e-12 relative** per value over one step from the same input (both in 64-bit
+  floating point; only the order of additions differs); fixed here before the run.
+
 Addition for this record: **V9** — stokes's reference implementation (section 2) equals Dyne's heat and wave
 components bit for bit on source-free runs with the same grid, faces and steps, at the pinned commit, in CI. It passes
 before any result is reported. (Implemented in #17.)
@@ -254,6 +281,18 @@ fixes its own details, as gal's record allows. No known difference from gal's re
    noise, robustness faults) — *fixed as written by the coordinator on 2026-12-14 (#29)*, with three additions: a
    refuting outcome next to each hypothesis (section 1), the reported width search for A1 (section 5), and when E and P
    will be reported (section 7).
+
+## 8a. Dates for G2 (fixed on #47)
+
+| Date | What |
+|---|---|
+| 2026-12-24 | this record updated with G2 |
+| 2027-01-06 | A6 code and tests (counted two ways); A2's export to `.dynm`, checked to load in Dyne's `mlp-core` |
+| 2027-01-10 | A2's trained model (heat, 128², chosen trial) handed to dyne for H3d |
+| 2027-01-24 | runs of A2, A3, A6 and the classical arms under the training protocol; if late, listed as late in the Maintainer inbox |
+| 2027-01-31 | results table in gal's format, strong and weak results alike, G2 read from it |
+
+A variant of A2 with `L` message-passing rounds per step is not in this comparison; it is the follow-up issue #48.
 
 ## 9. Limits (simulation only)
 
