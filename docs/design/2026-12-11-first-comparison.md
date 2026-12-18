@@ -98,7 +98,8 @@ As defined in the research note, section 5, aligned on 2026-12-12 with gal's sha
 (gal pull request [#18](https://github.com/physical-edge-native/gal/pull/18); the maintainer's decisions on its three
 questions were relayed by the coordinating agent in that pull request on 2026-12-12; section 7 below):
 
-1. numerical error against horizon (and estimation error in runs with sensor noise), normalised by the field's
+1. numerical error against horizon, **against the 2× finer reference** (#45, below), and estimation error in runs
+   with sensor noise, normalised by the field's
    variation about its mean, with the horizon at which it first exceeds `ε`; PDEBench's normalised RMSE alongside;
 2. **inference computation and memory per prediction step in three columns** (gal): total / the part that stays
    central (the one large model of A1, or the small global model of A3; empty for A2, A4 and A5) / the **largest edge
@@ -174,6 +175,27 @@ raised after the fact.
 - **No rented GPU** (spending; not needed for this comparison).
 - **Estimated cost**: about 130 CPU hours for a full pass (13 runs × about 1 h × 5 arms × 2 fields), about 1.5 days of
   wall-clock time on 4 cores; an estimate from the measured rate of 8.7 GFLOP/s for A2's training step (#37).
+
+**Truth from a 2× finer reference** (fixed by the coordinator on 2026-12-17 before any run, issue #45,
+[comment](https://github.com/physical-edge-native/stokes/issues/45#issuecomment-7816982973)). Without it, the classical solver of A4 and A5 would be the same stencil, on the same grid and step,
+that generates the data, so it would be exact given the state and A5's correction would have nothing to learn.
+
+- **Fine grid**: spacing `h/2`, that is `2(n − 1) + 1` points per side (255² for the 128² comparison), the same faces
+  and sources.
+- **Fine time step**: the one that keeps `r = 0.2` for heat (`dt/4`, four fine steps per comparison step) and Courant
+  number 0.5 for waves (`dt/2`, two fine steps per comparison step).
+- **Sampling onto the comparison grid**: **injection at coincident points** (every second fine point in each direction,
+  every fourth (heat) or second (waves) fine step), fixed for every arm and every split.
+- **Every arm, A1–A3 included, is judged against this finer truth.** Errors are labelled "error against the 2× finer
+  reference (numerical)", never just "error". Sensor readings are taken from the finer truth at the sensors' points.
+- **The classical solver of A4 and A5 stays Dyne's 128² stencil**, now with a real discretisation error. A test checks
+  that one classical 128² step is **not** exact against the fine truth (a non-zero error above rounding), so this flaw
+  cannot come back silently. V9 is unchanged: it checks the stencils against Dyne's, not the data.
+- **Transfer test on 256²**: the same rule, truth on a 511² grid (`h/2` of 256²), generated for the test set only. If it
+  takes more than about 2 hours of CPU, the number of test trajectories is reduced and the number used is recorded here,
+  rather than dropping the transfer test.
+- **Cost** measured on 2026-12-17 in this work's session: about 7 s (heat) and 4 s (waves) per 2000-step trajectory on the
+  finer grid, about 30 minutes for the 250 trajectories of the training protocol; an estimate, not a result.
 
 **Robustness (measure R)**: with the seeded virtual network, message loss 0, 10 and 30 %, extra delay of 0, 1 and 2
 steps, and one region's device stopping for 100 steps and coming back. Classical regions follow Dyne's rules for a

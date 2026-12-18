@@ -25,7 +25,7 @@ from stokes.stencils import ABSORBING, DIRICHLET, ZERO_GRAD, Face, _edge, _halo,
 
 MLP_CORE_REDUCED_PARAMS = 2048  # Dyne mlp-core, reduced build for microcontrollers
 MLP_CORE_REDUCED_IO = 256
-A2_INPUTS = 10  # 3 x 3 neighbourhood + source
+A2_INPUTS = 10  # 3 x 3 neighbourhood + source, for one time level (heat)
 
 
 def two_layer_params(n_in: int, w: int, n_out: int = 1) -> int:
@@ -71,8 +71,9 @@ class MLP:
             acts.append(x)
         return x, acts
 
-    def backward(self, acts, dy):
-        """Gradients of the loss given dL/d(output) = dy. The input's gradient is not computed."""
+    def backward(self, acts, dy, input_grad: bool = False):
+        """Gradients of the loss given dL/d(output) = dy. With `input_grad`, also returns dL/d(input) (one more
+        product, 2·B·b·a operations for the first layer), as A3's joint training needs."""
         gw, gb = [None] * len(self.weights), [None] * len(self.weights)
         last = len(self.weights) - 1
         for i in range(last, -1, -1):
@@ -81,8 +82,10 @@ class MLP:
                 dy = dy * (1.0 - a * a)  # tanh'
             gw[i] = acts[i].T @ dy
             gb[i] = dy.sum(axis=0)
-            if i > 0:
+            if i > 0 or input_grad:
                 dy = dy @ self.weights[i].T
+        if input_grad:
+            return gw, gb, dy
         return gw, gb
 
 
@@ -153,17 +156,26 @@ def patches(u_padded: np.ndarray, q: np.ndarray | None) -> np.ndarray:
 
 @dataclass
 class SwarmA2:
-    """A2's predictor on a grid with the given faces. `scale_in` and `scale_out` normalise inputs and outputs."""
+    """A2's predictor on a grid with the given faces. `levels` is the number of time levels it sees (1 for heat, 2 for
+    waves, which need the previous field too): its input at a point is the 3 x 3 neighbourhood of each of the last
+    `levels` fields and the source density (9·levels + 1 values). `scale_in` and `scale_out` normalise inputs and
+    outputs. `step` takes the current field, or the history (newest first) when `levels` > 1."""
 
     net: MLP
     faces: list
     scale_in: np.ndarray
     scale_out: float
+    levels: int = 1
 
     @staticmethod
-    def create(faces: list, seed: int = 0, width: int | None = None) -> "SwarmA2":
-        w = width or widest_fitting(A2_INPUTS)
-        return SwarmA2(MLP([A2_INPUTS, w, w, 1], seed), list(faces), np.ones(A2_INPUTS), 1.0)
+    def n_inputs(levels: int) -> int:
+        return 9 * levels + 1
+
+    @staticmethod
+    def create(faces: list, seed: int = 0, width: int | None = None, levels: int = 1) -> "SwarmA2":
+        n_in = SwarmA2.n_inputs(levels)
+        w = width or widest_fitting(n_in)
+        return SwarmA2(MLP([n_in, w, w, 1], seed), list(faces), np.ones(n_in), 1.0, levels)
 
     def _pad(self, u: np.ndarray) -> np.ndarray:
         p = np.zeros((u.shape[0] + 2, u.shape[1] + 2))
@@ -175,13 +187,24 @@ class SwarmA2:
                 p[_halo(f)] = self.faces[f].value
         return p
 
-    def inputs(self, u: np.ndarray, q: np.ndarray | None) -> np.ndarray:
-        return patches(self._pad(u), q) / self.scale_in
+    def _history(self, u) -> tuple:
+        hist = u if isinstance(u, tuple) else (u,)
+        if len(hist) < self.levels:
+            raise ValueError(f"A2 with {self.levels} levels needs that many fields")
+        return hist[: self.levels]
 
-    def step(self, u: np.ndarray, q: np.ndarray | None = None) -> np.ndarray:
-        """One reference step of the estimate u (shape (ny, nx))."""
+    def inputs(self, u, q: np.ndarray | None) -> np.ndarray:
+        hist = self._history(u)
+        cols = [patches(self._pad(h), None)[:, :9] for h in hist]
+        n = hist[0].size
+        cols.append((np.zeros(n) if q is None else np.asarray(q, dtype=np.float64).reshape(-1))[:, None])
+        return np.concatenate(cols, axis=1) / self.scale_in
+
+    def step(self, u, q: np.ndarray | None = None) -> np.ndarray:
+        """One reference step; returns the new current field (shape (ny, nx))."""
+        cur = self._history(u)[0]
         du, _ = self.net.forward(self.inputs(u, q))
-        new = u + (du[:, 0] * self.scale_out).reshape(u.shape)
+        new = cur + (du[:, 0] * self.scale_out).reshape(cur.shape)
         for f in range(4):
             if self.faces[f].kind == DIRICHLET:
                 p = self._pad(new)
@@ -201,6 +224,8 @@ class SwarmA2:
         per_point = dense_flops(self.net.widths, 1)
         layout = Layout(n, s, 1)
         return {"total": n * n * per_point, "central": 0, "largest_edge": s * s * per_point,
+                # with two levels, the previous level's border was received in the step before and is kept,
+                # so a region still receives one border of the current field per step
                 "largest_edge_values_received": layout.largest_region_values(),
                 "parameters_per_device": self.net.parameters}
 
@@ -212,3 +237,216 @@ def one_step_pairs(fields: list, sources: list, model: SwarmA2):
         xs.append(model.inputs(fields[t], sources[t]))
         ys.append(((fields[t + 1] - fields[t]).reshape(-1, 1)) / model.scale_out)
     return np.concatenate(xs), np.concatenate(ys)
+
+
+# ---------- arm A1: one large model over the whole grid ----------
+
+A1_WIDTHS = (32, 64, 128, 256)  # the width search fixed in the design record (#29, amended on #37)
+
+
+def history_inputs(history: tuple, q: np.ndarray | None) -> np.ndarray:
+    """One row: the last L fields of the estimate (newest first), flattened, then the source density."""
+    n2 = history[0].size
+    parts = [np.asarray(h, dtype=np.float64).reshape(-1) for h in history]
+    parts.append(np.zeros(n2) if q is None else np.asarray(q, dtype=np.float64).reshape(-1))
+    return np.concatenate(parts)[None, :]
+
+
+@dataclass
+class GlobalA1:
+    """A1 (design record, section 3): one dense network over the whole n x n grid. Inputs: the last `levels` fields of
+    the estimate and the given source density ((levels + 1)·n² values); output: the change of the field over one
+    reference step (n² values). Everything runs on the central computer; the devices only send sensor readings."""
+
+    net: MLP
+    faces: list
+    n: int
+    levels: int
+    scale_in: np.ndarray
+    scale_out: float
+
+    @staticmethod
+    def create(n: int, faces: list, width: int, levels: int = 1, seed: int = 0) -> "GlobalA1":
+        n_in = (levels + 1) * n * n
+        net = MLP([n_in, width, width, n * n], seed)
+        return GlobalA1(net, list(faces), n, levels, np.ones(n_in), 1.0)
+
+    def inputs(self, history: tuple, q: np.ndarray | None) -> np.ndarray:
+        return history_inputs(history[: self.levels], q) / self.scale_in
+
+    def step(self, history: tuple, q: np.ndarray | None = None) -> np.ndarray:
+        du, _ = self.net.forward(self.inputs(history, q))
+        new = history[0] + (du[0] * self.scale_out).reshape(self.n, self.n)
+        for f in range(4):
+            if self.faces[f].kind == DIRICHLET:
+                p = np.zeros((self.n + 2, self.n + 2))
+                p[1:-1, 1:-1] = new
+                p[_edge(p, f)] = self.faces[f].value
+                new = p[1:-1, 1:-1]
+        return new
+
+    def inference_columns(self, sensors: int) -> dict:
+        """Measure C in gal's three columns (all central) and measure D: per step the central computer receives the
+        sensor readings (the source parameters are given to every arm alike and are not counted)."""
+        total = dense_flops(self.net.widths, 1)
+        return {"total": total, "central": total, "largest_edge": 0, "values_to_central": sensors,
+                "parameters_central": self.net.parameters}
+
+
+def history_pairs(fields: list, sources: list, model, levels: int):
+    """Training pairs for a predictor whose input is the last `levels` fields: target is the change over one step."""
+    xs, ys = [], []
+    for t in range(levels - 1, len(fields) - 1):
+        hist = tuple(fields[t - i] for i in range(levels))
+        xs.append(model.inputs(hist, sources[t]))
+        ys.append(((fields[t + 1] - fields[t]).reshape(1, -1)) / model.scale_out)
+    return np.concatenate(xs), np.concatenate(ys)
+
+
+def fit_scale(raw: np.ndarray) -> np.ndarray:
+    """Per-input scale from training inputs: the standard deviation, or 1 where an input never varies (for example
+    points on a fixed face), so that constant inputs are not blown up."""
+    sd = raw.std(axis=0)
+    return np.where(sd > 0.0, sd, 1.0)
+
+
+# ---------- arm A3: the swarm plus a small global model ----------
+
+def widest_global(n_in: int, n_out: int, limit: int) -> int:
+    """A3's global width: the widest two equal hidden layers [n_in, g, g, n_out] within `limit` parameters
+    (the design record: at most 1/10 of A1's chosen parameters)."""
+    if two_layer_params(n_in, 1, n_out) > limit:
+        raise ValueError("no global model fits the limit")
+    return widest_fitting(n_in, n_out, limit)
+
+
+@dataclass
+class SwarmA3:
+    """A3 (design record, section 3): A2's local model, shared by every point, with one more input, the correction
+    of the point's region; and a small global model that receives one summary per region and time level (the
+    region's mean) plus the region's mean source density (given), and returns one correction per region.
+    The grid is n x n with regions of side s (R = (n/s)² regions)."""
+
+    local: MLP
+    glob: MLP
+    faces: list
+    n: int
+    s: int
+    levels: int
+    scale_in: np.ndarray
+    scale_out: float
+    scale_g: np.ndarray
+
+    @property
+    def regions(self) -> int:
+        return (self.n // self.s) ** 2
+
+    @staticmethod
+    def create(n: int, s: int, faces: list, global_limit: int, levels: int = 1, seed: int = 0,
+               local_width: int | None = None, global_width: int | None = None) -> "SwarmA3":
+        if n % s:
+            raise ValueError("n must be a multiple of s")
+        r = (n // s) ** 2
+        n_local = SwarmA2.n_inputs(levels) + 1
+        lw = local_width or widest_fitting(n_local)
+        gin = (levels + 1) * r
+        gw = global_width or widest_global(gin, r, global_limit)
+        return SwarmA3(MLP([n_local, lw, lw, 1], seed), MLP([gin, gw, gw, r], seed + 1), list(faces), n, s,
+                       levels, np.ones(n_local), 1.0, np.ones(gin))
+
+    def _a2(self) -> SwarmA2:
+        return SwarmA2(self.local, self.faces, np.ones(SwarmA2.n_inputs(self.levels)), 1.0, self.levels)
+
+    def region_means(self, u: np.ndarray) -> np.ndarray:
+        p = self.n // self.s
+        return u.reshape(p, self.s, p, self.s).mean(axis=(1, 3)).reshape(-1)
+
+    def global_inputs(self, hist: tuple, q) -> np.ndarray:
+        parts = [self.region_means(h) for h in hist[: self.levels]]
+        parts.append(np.zeros(self.regions) if q is None else self.region_means(np.asarray(q, dtype=np.float64)))
+        return (np.concatenate(parts) / self.scale_g)[None, :]
+
+    def broadcast(self, c: np.ndarray) -> np.ndarray:
+        """One correction per region to every point of the region (row-major points)."""
+        p = self.n // self.s
+        return np.repeat(np.repeat(c.reshape(p, p), self.s, 0), self.s, 1).reshape(-1)
+
+    def local_inputs(self, hist: tuple, q, c: np.ndarray) -> np.ndarray:
+        base = self._a2().inputs(hist, q)  # unscaled (scale 1) A2 inputs
+        x = np.concatenate([base, self.broadcast(c)[:, None]], axis=1)
+        return x / self.scale_in
+
+    def step(self, u, q=None) -> np.ndarray:
+        hist = u if isinstance(u, tuple) else (u,)
+        c, _ = self.glob.forward(self.global_inputs(hist, q))
+        du, _ = self.local.forward(self.local_inputs(hist, q, c[0]))
+        cur = hist[0]
+        new = cur + (du[:, 0] * self.scale_out).reshape(cur.shape)
+        for f in range(4):
+            if self.faces[f].kind == DIRICHLET:
+                p = np.zeros((self.n + 2, self.n + 2))
+                p[1:-1, 1:-1] = new
+                p[_edge(p, f)] = self.faces[f].value
+                new = p[1:-1, 1:-1]
+        return new
+
+    def inference_columns(self) -> dict:
+        """Measure C in gal's three columns and measure D per step: each region receives its neighbours' borders
+        (4·s values at most) and one correction, and sends one mean per time level; the central computer receives
+        levels·R values and sends R."""
+        local_pp = dense_flops(self.local.widths, 1)
+        central = dense_flops(self.glob.widths, 1)
+        layout = Layout(self.n, self.s, 1)
+        return {"total": self.n * self.n * local_pp + central, "central": central,
+                "largest_edge": self.s * self.s * local_pp,
+                "largest_edge_values_received": layout.largest_region_values() + 1,
+                "values_to_central": self.levels * self.regions, "values_from_central": self.regions,
+                "parameters_per_device": self.local.parameters, "parameters_central": self.glob.parameters}
+
+
+def a3_train_step(a3: SwarmA3, opt_l: Adam, opt_g: Adam, samples: list) -> float:
+    """One joint training step on a batch of fields. Each sample is (local base inputs (points x n_base), global
+    inputs (1 x n_g), targets (points x 1)); base inputs are A2's, already scaled. Returns the mean squared error."""
+    gx = np.concatenate([g for _, g, _ in samples])  # (B, n_g)
+    c, gacts = a3.glob.forward(gx)  # (B, R)
+    xs, ys = [], []
+    for b, (base, _, y) in enumerate(samples):
+        xs.append(np.concatenate([base, a3.broadcast(c[b])[:, None] / a3.scale_in[-1]], axis=1))
+        ys.append(y)
+    x, y = np.concatenate(xs), np.concatenate(ys)
+    pred, lacts = a3.local.forward(x)
+    diff = pred - y
+    loss = float(np.mean(diff * diff))
+    dy = diff * (2.0 / diff.size)
+    gw, gb, dx = a3.local.backward(lacts, dy, input_grad=True)
+    p = a3.n // a3.s
+    dc = dx[:, -1].reshape(len(samples), p, a3.s, p, a3.s).sum(axis=(2, 4)).reshape(len(samples), -1)
+    dc = dc / a3.scale_in[-1]
+    ggw, ggb = a3.glob.backward(gacts, dc)
+    opt_l.step(a3.local.weights + a3.local.biases, gw + gb)
+    opt_g.step(a3.glob.weights + a3.glob.biases, ggw + ggb)
+    return loss
+
+
+def a3_train_step_flops(a3: SwarmA3, batch: int) -> int:
+    """Operations of `a3_train_step` on `batch` fields, from shapes (way 2):
+    global forward; correction scaling (one division per point); the local training step as in train_step_flops
+    plus its input gradient (2·N·b·a for the first layer); summing the correction gradient over each region
+    (points − regions per field) and scaling it (regions per field); the global backward; Adam for both."""
+    pts = a3.n * a3.n * batch
+    r = a3.regions * batch
+    lw, gwid = a3.local.widths, a3.glob.widths
+    total = dense_flops(gwid, batch)
+    total += pts  # broadcast correction / scale
+    total += train_step_flops(lw, pts)
+    total += 2 * pts * lw[1] * lw[0]  # input gradient of the local model's first layer
+    total += (pts - r) + r  # region sums of the correction gradient, then / scale
+    layers = list(zip(gwid[:-1], gwid[1:]))
+    for i, (a, b) in enumerate(layers):  # global backward (no input gradient)
+        if i < len(layers) - 1:
+            total += 3 * batch * b
+        total += 2 * a * b * batch + (batch - 1) * b
+        if i > 0:
+            total += 2 * batch * b * a
+    total += 14 * a3.glob.parameters
+    return total
