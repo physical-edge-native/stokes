@@ -450,3 +450,174 @@ def a3_train_step_flops(a3: SwarmA3, batch: int) -> int:
             total += 2 * batch * b * a
     total += 14 * a3.glob.parameters
     return total
+
+
+# ---------- classical arms A4 and A5 ----------
+
+HEAT_POINT_FLOPS = 9  # one heat step per point (counting.heat_step_flops)
+WAVE_POINT_FLOPS = 11  # one later wave step per point (counting.wave_step_flops)
+
+
+def classical_step(kind: str, faces: list, h: float, dt: float, history: tuple, q) -> np.ndarray:
+    """One step of Dyne's stencil (stokes's copy) on the whole grid from a history, newest first: heat uses one level;
+    waves use two and take the leapfrog step (a history (u, u) means a field at rest at that moment)."""
+    from stokes.stencils import Heat2D, Wave2D
+
+    if kind == "heat":
+        m = Heat2D(history[0], faces, h, 1.0, dt)
+    else:
+        m = Wave2D(history[0], faces, h, 1.0, dt)
+        m.p[1:-1, 1:-1] = history[1]
+        m.steps = 1
+    m.step(source=q)
+    return m.interior()
+
+
+def region_mask_from_sources(n: int, s: int, sources: list, dt: float, steps: int) -> np.ndarray:
+    """Rule (a) of measure 4: True for the regions in which no source is ever placed (positions at every active step
+    of the run, on the comparison grid's coordinates). Shape (n/s, n/s)."""
+    p = n // s
+    h = 1.0 / (n - 1)
+    holds = np.zeros((p, p), dtype=bool)
+    for src in sources:
+        for step in range(src.on, min(src.off, steps)):
+            x, y = src.position(step * dt)
+            i, j = int(round(x / h)), int(round(y / h))
+            if 0 <= i < n and 0 <= j < n:
+                holds[j // s, i // s] = True
+    return ~holds
+
+
+def region_mask_from_change(previous: np.ndarray, current: np.ndarray, s: int, threshold: float) -> np.ndarray:
+    """Rule (b) of measure 4: True for the regions whose mean absolute change over the last step is below a stated
+    threshold, computed while running. Shape (n/s, n/s)."""
+    n = current.shape[0]
+    p = n // s
+    change = np.abs(current - previous).reshape(p, s, p, s).mean(axis=(1, 3))
+    return change < threshold
+
+
+RULE_B_FRACTION = 0.01  # fixed by the coordinator on #51: 1 % of the training set's mean absolute change per step
+
+
+def rule_b_threshold(training_fields: list, fraction: float = RULE_B_FRACTION) -> float:
+    """Rule (b)'s threshold for one field kind: `fraction` of the mean absolute change per step over the training
+    trajectories (each a list of fields). Computed once from the training data and stored with the run; never from
+    test data."""
+    total, count = 0.0, 0
+    for fields in training_fields:
+        f = np.stack(fields)
+        d = np.abs(np.diff(f, axis=0))
+        total += float(d.sum())
+        count += d.size
+    if count == 0:
+        raise ValueError("no training steps")
+    return fraction * total / count
+
+
+def expand_mask(mask: np.ndarray, s: int) -> np.ndarray:
+    return np.repeat(np.repeat(mask, s, 0), s, 1)
+
+
+@dataclass
+class SwarmA4:
+    """A4 (design record, section 3): A2's swarm with the regions in `mask` (shape (n/s, n/s), True = classical)
+    solved by Dyne's stencil, no correction. Classical regions count inference only."""
+
+    local: SwarmA2
+    kind: str
+    h: float
+    dt: float
+    s: int
+    mask: np.ndarray
+
+    def step(self, u, q=None) -> np.ndarray:
+        hist = u if isinstance(u, tuple) else (u,)
+        if self.kind == "wave" and len(hist) < 2:
+            hist = (hist[0], hist[0])
+        classical = classical_step(self.kind, self.local.faces, self.h, self.dt, hist, q)
+        learned = self.local.step(hist if self.local.levels > 1 else hist[0], q)
+        return np.where(expand_mask(self.mask, self.s), classical, learned)
+
+    def inference_columns(self) -> dict:
+        per_classical = HEAT_POINT_FLOPS if self.kind == "heat" else WAVE_POINT_FLOPS
+        per_learned = dense_flops(self.local.net.widths, 1)
+        p = self.mask.shape[0]
+        n = p * self.s
+        pts = self.s * self.s
+        classical_regions = int(self.mask.sum())
+        learned_regions = p * p - classical_regions
+        largest = pts * (per_learned if learned_regions else per_classical)
+        return {"total": pts * (classical_regions * per_classical + learned_regions * per_learned), "central": 0,
+                "largest_edge": largest, "classical_share": classical_regions / (p * p),
+                "largest_edge_values_received": Layout(n, self.s, 1).largest_region_values()}
+
+
+@dataclass
+class ClassicalA5:
+    """A5 (design record, section 3): Dyne's stencil on every region plus a small learned correction at every point.
+    The correction's input is A2's input (9·levels + 1 values) plus the classical change at the point; it is sized by
+    the mlp-core rule. Classical work counts inference only; the correction is trained."""
+
+    net: MLP
+    kind: str
+    faces: list
+    h: float
+    dt: float
+    levels: int
+    scale_in: np.ndarray
+    scale_out: float
+
+    @staticmethod
+    def create(kind: str, faces: list, h: float, dt: float, seed: int = 0, width: int | None = None) -> "ClassicalA5":
+        levels = 1 if kind == "heat" else 2
+        n_in = SwarmA2.n_inputs(levels) + 1
+        w = width or widest_fitting(n_in)
+        return ClassicalA5(MLP([n_in, w, w, 1], seed), kind, list(faces), h, dt, levels, np.ones(n_in), 1.0)
+
+    def _hist(self, u) -> tuple:
+        hist = u if isinstance(u, tuple) else (u,)
+        if self.kind == "wave" and len(hist) < 2:
+            hist = (hist[0], hist[0])
+        return hist
+
+    def classical(self, u, q) -> np.ndarray:
+        return classical_step(self.kind, self.faces, self.h, self.dt, self._hist(u), q)
+
+    def inputs(self, u, q, classical: np.ndarray) -> np.ndarray:
+        hist = self._hist(u)
+        a2 = SwarmA2(self.net, self.faces, np.ones(SwarmA2.n_inputs(self.levels)), 1.0, self.levels)
+        base = a2.inputs(hist if self.levels > 1 else hist[0], q)
+        change = (classical - hist[0]).reshape(-1, 1)
+        return np.concatenate([base, change], axis=1) / self.scale_in
+
+    def step(self, u, q=None) -> np.ndarray:
+        c = self.classical(u, q)
+        corr, _ = self.net.forward(self.inputs(u, q, c))
+        new = c + (corr[:, 0] * self.scale_out).reshape(c.shape)
+        for f in range(4):
+            if self.faces[f].kind == DIRICHLET:
+                p = np.zeros((c.shape[0] + 2, c.shape[1] + 2))
+                p[1:-1, 1:-1] = new
+                p[_edge(p, f)] = self.faces[f].value
+                new = p[1:-1, 1:-1]
+        return new
+
+    def pairs(self, fields: list, sources: list):
+        """Training pairs from a trajectory of true fields: target is the truth minus the classical step, scaled."""
+        xs, ys = [], []
+        for t in range(self.levels - 1, len(fields) - 1):
+            hist = tuple(fields[t - i] for i in range(self.levels))
+            c = self.classical(hist, sources[t])
+            xs.append(self.inputs(hist, sources[t], c))
+            ys.append(((fields[t + 1] - c).reshape(-1, 1)) / self.scale_out)
+        return np.concatenate(xs), np.concatenate(ys)
+
+    def inference_columns(self, n: int, s: int) -> dict:
+        """Per point: the stencil, the network, and the classical change fed to it (one subtraction). As for every
+        arm, input and output scaling (foldable into the weights) and the final addition of the update to the field
+        (one per point in every arm) are not counted."""
+        per_point = (HEAT_POINT_FLOPS if self.kind == "heat" else WAVE_POINT_FLOPS) + dense_flops(self.net.widths, 1) + 1
+        return {"total": n * n * per_point, "central": 0, "largest_edge": s * s * per_point,
+                "largest_edge_values_received": Layout(n, s, 1).largest_region_values(),
+                "parameters_per_device": self.net.parameters}

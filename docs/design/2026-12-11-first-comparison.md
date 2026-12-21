@@ -129,6 +129,14 @@ questions were relayed by the coordinating agent in that pull request on 2026-12
 3. the largest edge region's model against `mlp-core`'s limits (does it fit a microcontroller such as the ESP32);
 4. the share of regions where a classical solver keeps the error under `ε`; **classical regions count inference only**
    (gal: they need no training), their own operations included in measure 2;
+   the two rules for choosing A4's classical regions: **(a)** regions in which no given source is ever placed during the
+   run; **(b)** regions whose mean absolute change over the last step is below **1 % of the training set's mean
+   absolute change per step**, per field (heat and waves each from their own training set), computed once from the
+   training data, stored with the run and never recomputed on test data (fixed by the coordinator on 2026-12-22, #51,
+   [comment](https://github.com/physical-edge-native/stokes/issues/51#issuecomment-7919587773)). Per scenario, the
+   share of regions and steps that rule (b) solved classically is reported next to A4's errors against the 2× finer
+   reference. 1 % is the only value used for the comparison; if 0.5 % and 2 % are also run, they are a sensitivity
+   check only and never replace 1 % after the results;
 5. bytes exchanged per step, in total and for the largest edge region, reported next to measure 2;
 6. **training on two axes** (gal): every learned arm records its learning curve against data (**epochs** over the same
    training trajectories) and against computation (training multiply-adds, counted two ways and checked to agree).
