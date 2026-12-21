@@ -39,6 +39,14 @@ class A4Tests(unittest.TestCase):
         mask = models.region_mask_from_change(prev, cur, 4, threshold=0.5)
         np.testing.assert_array_equal(mask, [[False, True], [True, True]])
 
+    def test_rule_b_threshold_from_training_data(self):
+        a = [np.zeros((4, 4)), np.full((4, 4), 2.0), np.full((4, 4), 2.0)]  # mean |change| per step: (2 + 0) / 2 = 1
+        b = [np.zeros((4, 4)), np.full((4, 4), 4.0)]  # 4
+        self.assertAlmostEqual(models.rule_b_threshold([a, b]), 0.01 * (2 + 0 + 4) / 3)
+        self.assertEqual(models.RULE_B_FRACTION, 0.01)
+        with self.assertRaises(ValueError):
+            models.rule_b_threshold([[np.zeros((2, 2))]])
+
     def test_a4_is_classical_in_masked_regions_and_a2_elsewhere(self):
         s = data.scenario("heat", 16, 30, 2, "test", 1)
         a2 = models.SwarmA2.create(s.faces(), seed=3, width=5)

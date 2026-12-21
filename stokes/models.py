@@ -497,6 +497,24 @@ def region_mask_from_change(previous: np.ndarray, current: np.ndarray, s: int, t
     return change < threshold
 
 
+RULE_B_FRACTION = 0.01  # fixed by the coordinator on #51: 1 % of the training set's mean absolute change per step
+
+
+def rule_b_threshold(training_fields: list, fraction: float = RULE_B_FRACTION) -> float:
+    """Rule (b)'s threshold for one field kind: `fraction` of the mean absolute change per step over the training
+    trajectories (each a list of fields). Computed once from the training data and stored with the run; never from
+    test data."""
+    total, count = 0.0, 0
+    for fields in training_fields:
+        f = np.stack(fields)
+        d = np.abs(np.diff(f, axis=0))
+        total += float(d.sum())
+        count += d.size
+    if count == 0:
+        raise ValueError("no training steps")
+    return fraction * total / count
+
+
 def expand_mask(mask: np.ndarray, s: int) -> np.ndarray:
     return np.repeat(np.repeat(mask, s, 0), s, 1)
 
