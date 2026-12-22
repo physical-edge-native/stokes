@@ -143,6 +143,19 @@ ARMS = {"A2": A2Adapter}
 
 # ---------- the driver ----------
 
+TIE = 1e-12  # coordinator's decision on #57
+
+
+def choose_trial(trials: list) -> tuple:
+    """The rule fixed on #57: the lowest final validation loss (one-step prediction) on seed 0; trials within 1e-12 of
+    the lowest go to fewer parameters, then to the lower index. Returns (index, whether the tie-break was used)."""
+    best = min(t["final_validation_loss"] for t in trials)
+    near = [k for k, t in enumerate(trials) if t["final_validation_loss"] - best <= TIE]
+    if len(near) == 1:
+        return near[0], False
+    return min(near, key=lambda k: (trials[k]["parameters"], k)), True
+
+
 def machine() -> dict:
     def git(*a):
         try:
@@ -177,9 +190,10 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None) -> d
 
     trials = []
     for lr, batch in cfg.trials:
-        _, curve = train_one(lr, batch, 0)
-        trials.append({"lr": lr, "batch": batch, "seed": 0, "curve": curve.rows, "final_validation_loss": curve.rows[-1][2]})
-    chosen = min(range(len(trials)), key=lambda k: trials[k]["final_validation_loss"])
+        model, curve = train_one(lr, batch, 0)
+        trials.append({"lr": lr, "batch": batch, "seed": 0, "curve": curve.rows,
+                       "final_validation_loss": curve.rows[-1][2], "parameters": model.net.parameters})
+    chosen, tie_break = choose_trial(trials)
     lr, batch = cfg.trials[chosen]
 
     positions = data.sensors(cfg.n, cfg.sensor_spacing, cfg.master_seed)
@@ -200,7 +214,8 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None) -> d
         "error_label": "error against the 2x finer reference (numerical)",
         "sample_seed": SAMPLE_SEED, "training_sample": sample, "scales": scales,
         "trials": trials, "chosen_trial": {"index": chosen, "lr": lr, "batch": batch,
-                                           "rule": "lowest final validation loss (one-step), seed 0"},
+                                           "rule": "lowest final validation loss (one-step), seed 0; ties within 1e-12 to fewer parameters, then lower index (#57)",
+                                           "tie_break_used": tie_break},
         "seeds": seeds, "summary": summary, "counts": ad.counts(last_model),
         "wall_clock_seconds_for_reference_only": time.time() - t0,
         "status": "not a result until the design record's validity conditions are checked for this run",

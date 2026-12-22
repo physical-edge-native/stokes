@@ -26,6 +26,15 @@ class ProtocolTests(unittest.TestCase):
                          (128, 50, 20, 200, 5, 8))
         self.assertEqual(cfg.horizons, (1, 4, 16, 64, 256))
 
+    def test_choose_trial_rule_and_tie_break(self):
+        t = [{"final_validation_loss": 0.5, "parameters": 10}, {"final_validation_loss": 0.2, "parameters": 30},
+             {"final_validation_loss": 0.2 + 5e-13, "parameters": 20}, {"final_validation_loss": 0.3, "parameters": 1}]
+        self.assertEqual(protocol.choose_trial(t), (2, True))  # tie within 1e-12: fewer parameters
+        t[2]["parameters"] = 30
+        self.assertEqual(protocol.choose_trial(t), (1, True))  # then the lower index
+        t[2]["final_validation_loss"] = 0.25
+        self.assertEqual(protocol.choose_trial(t), (1, False))
+
     def test_scales_come_from_the_training_sample_only(self):
         cfg = protocol.CONFIGS["ci"]
         ad = protocol.A2Adapter("heat", cfg)
