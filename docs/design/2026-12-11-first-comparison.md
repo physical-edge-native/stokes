@@ -204,6 +204,14 @@ raised after the fact.
 - **Estimated cost**: about 130 CPU hours for a full pass (13 runs × about 1 h × 5 arms × 2 fields), about 1.5 days of
   wall-clock time on 4 cores; an estimate from the measured rate of 8.7 GFLOP/s for A2's training step (#37).
 
+**Choosing the trial** (fixed by the coordinator on 2026-12-23 before any run, issue #57,
+[comment](https://github.com/physical-edge-native/stokes/issues/57#issuecomment-7963378806)): the trial carried to the
+5-seed runs is the one with the **lowest final validation loss (one-step prediction) on seed 0**, the same rule for every
+arm. Trials within 1e-12 of the lowest go to the one with fewer parameters, then to the lower trial index; the run record
+says when this tie-break was used. The validation set is separate from the test set and fixed before any run, and the
+record lists every trial's final validation loss. Arms without trainable parameters (classical regions only) skip the
+trial step, and the record says so. Implemented in `stokes/protocol.py` (#58).
+
 **Truth from a 2× finer reference** (fixed by the coordinator on 2026-12-17 before any run, issue #45,
 [comment](https://github.com/physical-edge-native/stokes/issues/45#issuecomment-7816982973)). Without it, the classical solver of A4 and A5 would be the same stencil, on the same grid and step,
 that generates the data, so it would be exact given the state and A5's correction would have nothing to learn.
