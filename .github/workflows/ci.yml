@@ -28,3 +28,5 @@ jobs:
       - run: bash scripts/ci-check.sh
       - name: Check V9 (stokes's stencils equal Dyne's components bit for bit)
         run: python scripts/v9.py
+      - name: Check A2's export to Dyne's model file (mlp-core reduced build loads it; within 1e-12 of NumPy)
+        run: python scripts/dynm_check.py

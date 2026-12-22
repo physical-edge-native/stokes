@@ -1,0 +1,13 @@
+[package]
+name = "dynm-check"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Loads a .dynm model with Dyne's mlp-core (reduced build) and evaluates it, for stokes's export check"
+
+[dependencies]
+# Pinned dyne commit; keep equal to tools/DYNE_REV (checked by scripts/v9.py and scripts/dynm_check.py).
+mlp-core = { git = "https://github.com/physical-edge-native/dyne", rev = "7c90731bef4b48d770d628150747b7d961483281", features = ["small"] }
+
+[workspace]
