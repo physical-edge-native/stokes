@@ -62,3 +62,20 @@ class ProtocolTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MoreArmsTests(unittest.TestCase):
+    def test_a1_width_search_a5_and_reference_on_the_ci_configuration(self):
+        cfg = protocol.CONFIGS["ci"]
+        rec = protocol.run("A1", "heat", cfg)
+        ws = rec["width_search"]
+        self.assertIn(ws["width"], cfg.a1_widths)
+        self.assertEqual(len(rec["trials"]) % len(cfg.trials), 0)  # every width searched has all its trials
+        self.assertTrue(all("width" in t for t in rec["trials"]))
+        rec = protocol.run("A5", "wave", cfg)
+        self.assertEqual(len(rec["seeds"]), cfg.seeds)
+        rec = protocol.run("R", "heat", cfg)
+        self.assertEqual(rec["trials"], [])
+        self.assertIn("skipped", rec["trial_step"])
+        self.assertEqual(rec["counts"]["parameters"], 0)
+        self.assertEqual(sorted(protocol.ARMS), ["A1", "A2", "A5", "R"])

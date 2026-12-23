@@ -48,6 +48,7 @@ class Config:
     sensor_spacing: int = 8
     master_seed: int = 2026
     region: int = 16
+    a1_widths: tuple = (32, 64, 128, 256)  # A1's width search (design record)
 
 
 CONFIGS = {
@@ -55,7 +56,7 @@ CONFIGS = {
     # small enough for CI: checks that the driver runs end to end; never a result
     "ci": Config("ci", n=16, steps=40, train_pool=6, sample_trajectories=3, sample_steps=4, validation=2,
                  validation_steps=4, test=2, starts=(12,), horizons=(1, 4, 16), epochs=2,
-                 trials=((1e-3, 16), (1e-2, 16)), seeds=2, sensor_spacing=4, region=8),
+                 trials=((1e-3, 16), (1e-2, 16)), seeds=2, sensor_spacing=4, region=8, a1_widths=(4, 8)),
 }
 
 
@@ -100,7 +101,29 @@ def gather(cfg: Config, kind: str, split: str, picks: list, levels: int) -> list
 
 # ---------- arm adapters ----------
 
-class A2Adapter:
+class Adapter:
+    """What an arm supplies to the driver. Defaults fit an arm whose trainable part is one dense network `model.net`."""
+
+    trainable = True
+
+    def widths(self) -> list:
+        return [None]
+
+    def parameters(self, model) -> int:
+        return model.net.parameters
+
+    def train(self, model, x, y, xv, yv, lr, batch, epochs, seed):
+        return harness.train(model.net, x, y, xv, yv, lr=lr, batch=batch, epochs=epochs, seed=seed)
+
+    def apply_scales(self, model, scales):
+        model.scale_in = np.asarray(scales["scale_in"])
+        model.scale_out = scales["scale_out"]
+
+    def arm(self, model, scenario=None):
+        return harness.HistoryArm(model, self.levels) if self.levels > 1 else harness.FieldArm(model)
+
+
+class A2Adapter(Adapter):
     name = "A2"
 
     def __init__(self, kind: str, cfg: Config):
@@ -108,7 +131,7 @@ class A2Adapter:
         self.levels = 1 if kind == "heat" else 2
         self.faces = data.scenario(kind, cfg.n, cfg.steps, cfg.master_seed, "train", 0).faces()
 
-    def make(self, seed: int):
+    def make(self, seed: int, width=None):
         return models.SwarmA2.create(self.faces, seed=seed, levels=self.levels)
 
     def raw(self, model, items):
@@ -122,23 +145,105 @@ class A2Adapter:
         x, y = self.raw(model, items)
         return {"scale_in": models.fit_scale(x).tolist(), "scale_out": float(np.std(y)) or 1.0}
 
-    def apply_scales(self, model, scales):
-        model.scale_in = np.asarray(scales["scale_in"])
-        model.scale_out = scales["scale_out"]
-
     def pairs(self, model, items, scales):
         x, y = self.raw(model, items)
         return x / np.asarray(scales["scale_in"]), y / scales["scale_out"]
-
-    def arm(self, model):
-        return harness.HistoryArm(model, self.levels) if self.levels > 1 else harness.FieldArm(model)
 
     def counts(self, model) -> dict:
         cols = model.inference_columns(self.cfg.n, self.cfg.region)
         return {k: v for k, v in cols.items()}
 
 
-ARMS = {"A2": A2Adapter}
+class A1Adapter(Adapter):
+    name = "A1"
+
+    def __init__(self, kind: str, cfg: Config):
+        self.kind, self.cfg = kind, cfg
+        self.levels = 1 if kind == "heat" else 2
+        self.faces = data.scenario(kind, cfg.n, cfg.steps, cfg.master_seed, "train", 0).faces()
+
+    def widths(self) -> list:
+        return list(self.cfg.a1_widths)
+
+    def make(self, seed: int, width=None):
+        return models.GlobalA1.create(self.cfg.n, self.faces, width=width or self.cfg.a1_widths[0],
+                                      levels=self.levels, seed=seed)
+
+    def raw(self, model, items):
+        x = np.concatenate([models.history_inputs(h[: self.levels], q) for h, q, _ in items])
+        y = np.concatenate([(nxt - h[0]).reshape(1, -1) for h, _, nxt in items])
+        return x, y
+
+    def fit_scales(self, model, items) -> dict:
+        x, y = self.raw(model, items)
+        return {"scale_in": models.fit_scale(x).tolist(), "scale_out": float(np.std(y)) or 1.0}
+
+    def pairs(self, model, items, scales):
+        x, y = self.raw(model, items)
+        return x / np.asarray(scales["scale_in"]), y / scales["scale_out"]
+
+    def counts(self, model) -> dict:
+        return model.inference_columns(sensors=len(data.sensors(self.cfg.n, self.cfg.sensor_spacing,
+                                                                 self.cfg.master_seed)))
+
+
+class A5Adapter(Adapter):
+    name = "A5"
+
+    def __init__(self, kind: str, cfg: Config):
+        self.kind, self.cfg = kind, cfg
+        self.levels = 1 if kind == "heat" else 2
+        sc = data.scenario(kind, cfg.n, cfg.steps, cfg.master_seed, "train", 0)
+        self.faces, self.h, self.dt = sc.faces(), sc.h, sc.dt
+
+    def make(self, seed: int, width=None):
+        return models.ClassicalA5.create(self.kind, self.faces, self.h, self.dt, seed=seed)
+
+    def raw(self, model, items):
+        model.scale_in = np.ones(model.net.widths[0])
+        model.scale_out = 1.0
+        xs, ys = [], []
+        for h, q, nxt in items:
+            c = model.classical(h, q)
+            xs.append(model.inputs(h, q, c))
+            ys.append((nxt - c).reshape(-1, 1))
+        return np.concatenate(xs), np.concatenate(ys)
+
+    def fit_scales(self, model, items) -> dict:
+        x, y = self.raw(model, items)
+        return {"scale_in": models.fit_scale(x).tolist(), "scale_out": float(np.std(y)) or 1.0}
+
+    def pairs(self, model, items, scales):
+        x, y = self.raw(model, items)
+        return x / np.asarray(scales["scale_in"]), y / scales["scale_out"]
+
+    def counts(self, model) -> dict:
+        return model.inference_columns(self.cfg.n, self.cfg.region)
+
+
+class ReferenceAdapter(Adapter):
+    """R: the classical reference alone (Dyne's 128² stencil against the 2x finer truth); nothing to train."""
+
+    name = "R"
+    trainable = False
+
+    def __init__(self, kind: str, cfg: Config):
+        self.kind, self.cfg = kind, cfg
+        self.levels = 1 if kind == "heat" else 2
+
+    def make(self, seed: int, width=None):
+        return None
+
+    def arm(self, model, scenario=None):
+        return harness.ReferenceArm(scenario)
+
+    def counts(self, model) -> dict:
+        per = models.HEAT_POINT_FLOPS if self.kind == "heat" else models.WAVE_POINT_FLOPS
+        n, s = self.cfg.n, self.cfg.region
+        return {"total": n * n * per, "central": 0, "largest_edge": s * s * per, "parameters": 0}
+
+
+ARMS = {"A1": A1Adapter, "A2": A2Adapter, "A5": A5Adapter, "R": ReferenceAdapter}
 
 
 # ---------- the driver ----------
@@ -169,58 +274,99 @@ def machine() -> dict:
             "dyne_pin": (ROOT / "tools" / "DYNE_REV").read_text().strip()}
 
 
+def _evaluate_all(ad, model, kind, cfg, split, count, horizons):
+    positions = data.sensors(cfg.n, cfg.sensor_spacing, cfg.master_seed)
+    per_traj = []
+    for i in range(count):
+        sc = data.scenario(kind, cfg.n, cfg.steps, cfg.master_seed, split, i)
+        per_traj.append(harness.evaluate(ad.arm(model, sc), sc, list(data.trajectory(sc)), positions,
+                                         list(cfg.starts), horizons))
+    return {str(k): float(np.mean([e[k] for e in per_traj])) for k in horizons}
+
+
 def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None) -> dict:
     t0 = time.time()
     ad = ARMS[arm_name](kind, cfg)
-    sample = training_sample(cfg, ad.levels)
-    train_items = gather(cfg, kind, "train", sample, ad.levels)
-    vrng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([SAMPLE_SEED, 1])))
-    vpicks = [(i, int(t)) for i in range(cfg.validation)
-              for t in sorted(vrng.choice(np.arange(1, cfg.steps), size=cfg.validation_steps, replace=False))]
-    val_items = gather(cfg, kind, "validation", vpicks, ad.levels)
-    scales = ad.fit_scales(ad.make(0), train_items)  # training sample only
+    record = {"arm": arm_name, "field": kind, "config": asdict(cfg), "machine": machine(),
+              "error_label": "error against the 2x finer reference (numerical)", "sample_seed": SAMPLE_SEED,
+              "status": "not a result until the design record's validity conditions are checked for this run",
+              "written_by": "stokes run driver (AI assistant, Claude Code)"}
 
-    def train_one(lr, batch, seed):
-        model = ad.make(seed)
-        ad.apply_scales(model, scales)
-        x, y = ad.pairs(model, train_items, scales)
-        xv, yv = ad.pairs(model, val_items, scales)
-        curve = harness.train(model.net, x, y, xv, yv, lr=lr, batch=batch, epochs=cfg.epochs, seed=seed)
-        return model, curve
+    if not ad.trainable:  # #57, condition 4: no trial step for an arm without trainable parameters
+        model = ad.make(0)
+        errors = _evaluate_all(ad, model, kind, cfg, "test", cfg.test, cfg.horizons)
+        record.update({"trials": [], "trial_step": "skipped: no trainable parameters (#57, condition 4)",
+                       "seeds": [{"seed": None, "errors": errors, "note": "deterministic; one evaluation",
+                                  "first_horizon_over_epsilon": harness.first_horizon_over(
+                                      {int(k): v for k, v in errors.items()})}],
+                       "summary": {k: harness.summary([v]) for k, v in errors.items()},
+                       "counts": ad.counts(model)})
+    else:
+        sample = training_sample(cfg, ad.levels)
+        train_items = gather(cfg, kind, "train", sample, ad.levels)
+        vrng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([SAMPLE_SEED, 1])))
+        vpicks = [(i, int(t)) for i in range(cfg.validation)
+                  for t in sorted(vrng.choice(np.arange(1, cfg.steps), size=cfg.validation_steps, replace=False))]
+        val_items = gather(cfg, kind, "validation", vpicks, ad.levels)
 
-    trials = []
-    for lr, batch in cfg.trials:
-        model, curve = train_one(lr, batch, 0)
-        trials.append({"lr": lr, "batch": batch, "seed": 0, "curve": curve.rows,
-                       "final_validation_loss": curve.rows[-1][2], "parameters": model.net.parameters})
-    chosen, tie_break = choose_trial(trials)
-    lr, batch = cfg.trials[chosen]
+        def train_one(width, lr, batch, seed, scales):
+            model = ad.make(seed, width)
+            ad.apply_scales(model, scales)
+            x, y = ad.pairs(model, train_items, scales)
+            xv, yv = ad.pairs(model, val_items, scales)
+            curve = ad.train(model, x, y, xv, yv, lr, batch, cfg.epochs, seed)
+            return model, curve
 
-    positions = data.sensors(cfg.n, cfg.sensor_spacing, cfg.master_seed)
-    tests = [data.scenario(kind, cfg.n, cfg.steps, cfg.master_seed, "test", i) for i in range(cfg.test)]
-    test_fields = [list(data.trajectory(s)) for s in tests]
-    seeds = []
-    for seed in range(cfg.seeds):
-        model, curve = train_one(lr, batch, seed)
-        per_traj = [harness.evaluate(ad.arm(model), s, f, positions, list(cfg.starts), cfg.horizons)
-                    for s, f in zip(tests, test_fields)]
-        errors = {str(k): float(np.mean([e[k] for e in per_traj])) for k in cfg.horizons}
-        seeds.append({"seed": seed, "curve": curve.rows, "errors": errors,
-                      "first_horizon_over_epsilon": harness.first_horizon_over({int(k): v for k, v in errors.items()})})
-        last_model = model
-    summary = {k: harness.summary([s["errors"][k] for s in seeds]) for k in seeds[0]["errors"]}
-    record = {
-        "arm": arm_name, "field": kind, "config": asdict(cfg), "machine": machine(),
-        "error_label": "error against the 2x finer reference (numerical)",
-        "sample_seed": SAMPLE_SEED, "training_sample": sample, "scales": scales,
-        "trials": trials, "chosen_trial": {"index": chosen, "lr": lr, "batch": batch,
-                                           "rule": "lowest final validation loss (one-step), seed 0; ties within 1e-12 to fewer parameters, then lower index (#57)",
-                                           "tie_break_used": tie_break},
-        "seeds": seeds, "summary": summary, "counts": ad.counts(last_model),
-        "wall_clock_seconds_for_reference_only": time.time() - t0,
-        "status": "not a result until the design record's validity conditions are checked for this run",
-        "written_by": "stokes run driver (AI assistant, Claude Code)",
-    }
+        widths = ad.widths()
+        search = []
+        for width in widths:
+            scales = ad.fit_scales(ad.make(0, width), train_items)  # training sample only
+            trials = []
+            for lr, batch in cfg.trials:
+                model, curve = train_one(width, lr, batch, 0, scales)
+                trials.append({"width": width, "lr": lr, "batch": batch, "seed": 0, "curve": curve.rows,
+                               "final_validation_loss": curve.rows[-1][2], "parameters": ad.parameters(model)})
+            chosen, tie_break = choose_trial(trials)
+            entry = {"width": width, "scales": scales, "trials": trials, "chosen": chosen, "tie_break_used": tie_break}
+            if len(widths) > 1:  # A1's width search: validation forecasts of the chosen trial
+                lr, batch = cfg.trials[chosen]
+                model, _ = train_one(width, lr, batch, 0, scales)
+                k = 64 if 64 in cfg.horizons else max(cfg.horizons)
+                verr = _evaluate_all(ad, model, kind, cfg, "validation", cfg.validation, (k,))[str(k)]
+                entry.update({"validation_horizon": k, "validation_error": verr,
+                              "reaches_epsilon": verr <= harness.EPSILON})
+            search.append(entry)
+            if len(widths) > 1 and entry["reaches_epsilon"]:
+                break
+        if len(widths) > 1:
+            picked = next((e for e in search if e["reaches_epsilon"]), search[-1])
+            record["width_search"] = {
+                "rule": "smallest width whose chosen trial (seed 0) reaches validation e_num <= epsilon (#29, #37)",
+                "reached": bool(picked["reaches_epsilon"]), "width": picked["width"],
+                "note": None if picked["reaches_epsilon"] else "no width reached epsilon; the widest is used and "
+                                                                "this is reported as such"}
+        else:
+            picked = search[0]
+        width, scales, chosen = picked["width"], picked["scales"], picked["chosen"]
+        lr, batch = cfg.trials[chosen]
+        seeds = []
+        for seed in range(cfg.seeds):
+            model, curve = train_one(width, lr, batch, seed, scales)
+            errors = _evaluate_all(ad, model, kind, cfg, "test", cfg.test, cfg.horizons)
+            seeds.append({"seed": seed, "curve": curve.rows, "errors": errors,
+                          "first_horizon_over_epsilon": harness.first_horizon_over(
+                              {int(k): v for k, v in errors.items()})})
+            last_model = model
+        record.update({
+            "training_sample": sample, "scales": scales,
+            "trials": [t for e in search for t in e["trials"]],
+            "chosen_trial": {"width": width, "index": chosen, "lr": lr, "batch": batch,
+                             "rule": "lowest final validation loss (one-step), seed 0; ties within 1e-12 to fewer "
+                                     "parameters, then lower index (#57)",
+                             "tie_break_used": picked["tie_break_used"]},
+            "seeds": seeds, "summary": {k: harness.summary([s["errors"][k] for s in seeds]) for k in seeds[0]["errors"]},
+            "counts": ad.counts(last_model)})
+    record["wall_clock_seconds_for_reference_only"] = time.time() - t0
     if out_path:
         with open(out_path, "w") as f:
             json.dump(record, f, indent=1)
