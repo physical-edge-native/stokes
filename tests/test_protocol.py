@@ -78,4 +78,54 @@ class MoreArmsTests(unittest.TestCase):
         self.assertEqual(rec["trials"], [])
         self.assertIn("skipped", rec["trial_step"])
         self.assertEqual(rec["counts"]["parameters"], 0)
-        self.assertEqual(sorted(protocol.ARMS), ["A1", "A2", "A5", "R"])
+        self.assertEqual(sorted(protocol.ARMS), ["A1", "A2", "A4a", "A4b", "A5", "R"])
+
+
+class A4Tests(unittest.TestCase):
+    def test_both_rules_run_end_to_end_and_store_their_details(self):
+        cfg = protocol.CONFIGS["ci"]
+        for kind in ("heat", "wave"):
+            a2 = protocol.run("A2", kind, cfg)
+            for arm in ("A4a", "A4b"):
+                rec = protocol.run(arm, kind, cfg)
+                d = rec["arm_details"]
+                self.assertEqual(d["rule"], arm[-1])
+                self.assertEqual(len(d["per_scenario_classical_share"]), cfg.test)
+                self.assertTrue(all(0.0 <= p["share"] <= 1.0 for p in d["per_scenario_classical_share"]))
+                self.assertTrue(0.0 <= rec["counts"]["classical_share"] <= 1.0)
+                # trained exactly as A2: the same trials and the same chosen trial
+                self.assertEqual([t["curve"] for t in rec["trials"]], [t["curve"] for t in a2["trials"]])
+                if arm == "A4b":
+                    self.assertGreater(d["rule_b_threshold"], 0.0)
+                    self.assertEqual(d["rule_b_fraction"], 0.01)
+                else:
+                    self.assertIsNone(d["rule_b_threshold"])
+
+    def test_rule_b_with_a_zero_threshold_matches_a2(self):
+        cfg = protocol.CONFIGS["ci"]
+        ad = protocol.A4bAdapter("heat", cfg)
+        ad.threshold = 0.0  # no region changes by less than zero: every region is learned
+        a2 = protocol.A2Adapter("heat", cfg)
+        model = a2.make(0)
+        sc = protocol.data.scenario("heat", cfg.n, cfg.steps, cfg.master_seed, "test", 0)
+        u = sc.initial
+        q = sc.source_field(0)
+        arm, ref = ad.arm(model, sc), a2.arm(model, sc)
+        s, r = arm.start(u), ref.start(u)
+        for _ in range(3):
+            s, r = arm.step(s, q), ref.step(r, q)
+        self.assertTrue((arm.field(s) == ref.field(r)).all())
+        self.assertEqual(arm.classical_region_steps, 0)
+
+    def test_rule_b_with_a_huge_threshold_is_classical_after_the_first_step(self):
+        cfg = protocol.CONFIGS["ci"]
+        ad = protocol.A4bAdapter("heat", cfg)
+        ad.threshold = 1e30
+        model = ad.make(0)
+        sc = protocol.data.scenario("heat", cfg.n, cfg.steps, cfg.master_seed, "test", 0)
+        arm = ad.arm(model, sc)
+        s = arm.start(sc.initial)
+        for _ in range(3):
+            s = arm.step(s, sc.source_field(0))
+        p = (cfg.n // cfg.region) ** 2
+        self.assertEqual((arm.region_steps, arm.classical_region_steps), (3 * p, 2 * p))
