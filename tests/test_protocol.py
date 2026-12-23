@@ -78,7 +78,7 @@ class MoreArmsTests(unittest.TestCase):
         self.assertEqual(rec["trials"], [])
         self.assertIn("skipped", rec["trial_step"])
         self.assertEqual(rec["counts"]["parameters"], 0)
-        self.assertEqual(sorted(protocol.ARMS), ["A1", "A2", "A4a", "A4b", "A5", "R"])
+        self.assertEqual(sorted(protocol.ARMS), ["A1", "A2", "A3", "A4a", "A4b", "A5", "R"])
 
 
 class A4Tests(unittest.TestCase):
@@ -129,3 +129,23 @@ class A4Tests(unittest.TestCase):
             s = arm.step(s, sc.source_field(0))
         p = (cfg.n // cfg.region) ** 2
         self.assertEqual((arm.region_steps, arm.classical_region_steps), (3 * p, 2 * p))
+
+
+class A3DriverTests(unittest.TestCase):
+    def test_a3_end_to_end_with_its_limit_from_the_a1_record(self):
+        cfg = protocol.CONFIGS["ci"]
+        for kind in ("heat", "wave"):
+            a1 = protocol.run("A1", kind, cfg)
+            rec = protocol.run("A3", kind, cfg, a1_record=a1)
+            lim = rec["arm_details"]["global_limit"]
+            self.assertEqual(lim["limit"], protocol.a1_parameters(a1) // 10)
+            self.assertLessEqual(rec["counts"]["parameters_central"], lim["limit"])
+            self.assertEqual(len(rec["trials"]), len(cfg.trials))
+            self.assertEqual(len(rec["seeds"]), cfg.seeds)
+            self.assertTrue(all(len(t["curve"]) == cfg.epochs for t in rec["trials"]))
+            ops = [r[1] for r in rec["seeds"][0]["curve"]]
+            self.assertEqual(ops, sorted(ops))
+        with self.assertRaises(ValueError):
+            protocol.run("A3", "heat", cfg)
+        with self.assertRaises(ValueError):
+            protocol.run("A3", "wave", cfg, a1_record=protocol.run("A1", "heat", cfg))

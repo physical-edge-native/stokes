@@ -49,6 +49,7 @@ class Config:
     master_seed: int = 2026
     region: int = 16
     a1_widths: tuple = (32, 64, 128, 256)  # A1's width search (design record)
+    a3_chunk: int = 16  # fields per chunk of A3's training step (memory only; the same step)
 
 
 CONFIGS = {
@@ -56,7 +57,8 @@ CONFIGS = {
     # small enough for CI: checks that the driver runs end to end; never a result
     "ci": Config("ci", n=16, steps=40, train_pool=6, sample_trajectories=3, sample_steps=4, validation=2,
                  validation_steps=4, test=2, starts=(12,), horizons=(1, 4, 16), epochs=2,
-                 trials=((1e-3, 16), (1e-2, 16)), seeds=2, sensor_spacing=4, region=8, a1_widths=(4, 8)),
+                 trials=((1e-3, 16), (1e-2, 16)), seeds=2, sensor_spacing=4, region=8, a1_widths=(4, 8),
+                 a3_chunk=2),
 }
 
 
@@ -221,6 +223,96 @@ class A5Adapter(Adapter):
         return model.inference_columns(self.cfg.n, self.cfg.region)
 
 
+def a1_parameters(a1_record: dict) -> int:
+    """A1's parameters at its chosen width, from its run record."""
+    w = a1_record["chosen_trial"]["width"]
+    return int(next(t["parameters"] for t in a1_record["trials"] if t["width"] == w))
+
+
+class A3Adapter(Adapter):
+    """A3 (design record, section 3): A2's local model with one more input (its region's correction) and a small
+    global model (region means of each time level and of the given source density in, one correction per region
+    out), trained jointly. The global model has at most 1/10 of A1's parameters (#29), taken from A1's run record.
+    A training sample is one field, as for A1, so a trial's batch size counts fields."""
+
+    name = "A3"
+
+    def __init__(self, kind: str, cfg: Config):
+        self.kind, self.cfg = kind, cfg
+        self.levels = 1 if kind == "heat" else 2
+        self.faces = data.scenario(kind, cfg.n, cfg.steps, cfg.master_seed, "train", 0).faces()
+        self.global_limit = None
+        self.limit_source = None
+
+    def set_a1(self, a1_record: dict):
+        if a1_record["arm"] != "A1" or a1_record["field"] != self.kind or a1_record["config"]["name"] != self.cfg.name:
+            raise ValueError("A3 needs the A1 record of the same field and configuration")
+        p = a1_parameters(a1_record)
+        self.global_limit = p // 10
+        self.limit_source = {"rule": "global model parameters <= 1/10 of A1's at its chosen width (#29)",
+                             "a1_parameters": p, "a1_width": a1_record["chosen_trial"]["width"],
+                             "a1_stokes_commit": a1_record["machine"]["stokes_commit"], "limit": self.global_limit}
+
+    def make(self, seed: int, width=None):
+        if self.global_limit is None:
+            raise ValueError("A3 needs A1's run record first (set_a1)")
+        return models.SwarmA3.create(self.cfg.n, self.cfg.region, self.faces, self.global_limit, levels=self.levels,
+                                     seed=seed)
+
+    def parameters(self, model) -> int:
+        return model.local.parameters + model.glob.parameters
+
+    def _hist(self, h):
+        return h[: self.levels]
+
+    def fit_scales(self, model, items) -> dict:
+        model.scale_g = np.ones_like(model.scale_g)
+        base = np.concatenate([model._a2().inputs(self._hist(h), q) for h, q, _ in items])
+        glob = np.concatenate([model.global_inputs(self._hist(h), q) for h, q, _ in items])
+        y = np.concatenate([(nxt - h[0]).reshape(-1) for h, _, nxt in items])
+        return {"scale_in": models.fit_scale(base).tolist() + [1.0], "scale_g": models.fit_scale(glob).tolist(),
+                "scale_out": float(np.std(y)) or 1.0}
+
+    def apply_scales(self, model, scales):
+        model.scale_in = np.asarray(scales["scale_in"])
+        model.scale_g = np.asarray(scales["scale_g"])
+        model.scale_out = scales["scale_out"]
+
+    def pairs(self, model, items, scales):
+        """One sample per field: (scaled base inputs, scaled global inputs, scaled targets)."""
+        si = np.asarray(scales["scale_in"])[:-1]
+        out = [(model._a2().inputs(self._hist(h), q) / si, model.global_inputs(self._hist(h), q),
+                ((nxt - h[0]).reshape(-1, 1)) / scales["scale_out"]) for h, q, nxt in items]
+        return out, None
+
+    def train(self, model, x, y, xv, yv, lr, batch, epochs, seed):
+        if epochs > harness.EPOCH_LIMIT:
+            raise ValueError("the training limit is fixed at 200 epochs")
+        rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([seed, 33])))
+        opt_l, opt_g = models.Adam(lr=lr), models.Adam(lr=lr)
+        curve, ops = harness.Curve(), 0
+        for epoch in range(1, epochs + 1):
+            order = rng.permutation(len(x))
+            for a in range(0, len(x), batch):
+                part = [x[i] for i in order[a:a + batch]]
+                models.a3_train_step(model, opt_l, opt_g, part, chunk=self.cfg.a3_chunk)
+                ops += models.a3_train_step_flops(model, len(part))
+            curve.add(epoch, ops, models.a3_loss(model, xv, chunk=self.cfg.a3_chunk))
+        return curve
+
+    def arm(self, model, scenario=None):
+        return harness.HistoryArm(model, self.levels) if self.levels > 1 else harness.FieldArm(model)
+
+    def counts(self, model) -> dict:
+        cols = model.inference_columns()
+        cols["parameters"] = self.parameters(model)
+        return cols
+
+    def extra(self) -> dict:
+        return {"global_limit": self.limit_source, "batch_unit": "fields (one training sample is one field, as A1)",
+                "chunk_fields": self.cfg.a3_chunk}
+
+
 class A4Arm:
     """A4 as an arm of the harness. The state is (history newest first, the field before the last step or None).
     Rule (a): one mask per scenario. Rule (b): before each step, the regions whose mean absolute change from the
@@ -344,7 +436,7 @@ class ReferenceAdapter(Adapter):
         return {"total": n * n * per, "central": 0, "largest_edge": s * s * per, "parameters": 0}
 
 
-ARMS = {"A1": A1Adapter, "A2": A2Adapter, "A4a": A4Adapter, "A4b": A4bAdapter, "A5": A5Adapter,
+ARMS = {"A1": A1Adapter, "A2": A2Adapter, "A3": A3Adapter, "A4a": A4Adapter, "A4b": A4bAdapter, "A5": A5Adapter,
         "R": ReferenceAdapter}
 
 
@@ -386,9 +478,14 @@ def _evaluate_all(ad, model, kind, cfg, split, count, horizons):
     return {str(k): float(np.mean([e[k] for e in per_traj])) for k in horizons}
 
 
-def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None) -> dict:
+def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_record: dict | None = None) -> dict:
+    """`a1_record`: A1's run record of the same field and configuration; A3 needs it for its global model's limit."""
     t0 = time.time()
     ad = ARMS[arm_name](kind, cfg)
+    if hasattr(ad, "set_a1"):
+        if a1_record is None:
+            raise ValueError("A3 needs A1's run record (a1_record)")
+        ad.set_a1(a1_record)
     record = {"arm": arm_name, "field": kind, "config": asdict(cfg), "machine": machine(),
               "error_label": "error against the 2x finer reference (numerical)", "sample_seed": SAMPLE_SEED,
               "status": "not a result until the design record's validity conditions are checked for this run",

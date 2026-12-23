@@ -406,28 +406,63 @@ class SwarmA3:
                 "parameters_per_device": self.local.parameters, "parameters_central": self.glob.parameters}
 
 
-def a3_train_step(a3: SwarmA3, opt_l: Adam, opt_g: Adam, samples: list) -> float:
+def a3_train_step(a3: SwarmA3, opt_l: Adam, opt_g: Adam, samples: list, chunk: int | None = None) -> float:
     """One joint training step on a batch of fields. Each sample is (local base inputs (points x n_base), global
-    inputs (1 x n_g), targets (points x 1)); base inputs are A2's, already scaled. Returns the mean squared error."""
+    inputs (1 x n_g), targets (points x 1)); base inputs are A2's, already scaled. Returns the mean squared error.
+
+    With `chunk`, the local model's forward and backward run on `chunk` fields at a time and their gradients are
+    summed (the same step up to the order of floating-point sums), so that a batch of many large fields fits in
+    memory. Without it (or with chunk >= batch) the step is computed in one piece. The counted operations
+    (`a3_train_step_flops`) are those of the step in one piece; the extra additions of summing chunks are not
+    counted."""
     gx = np.concatenate([g for _, g, _ in samples])  # (B, n_g)
     c, gacts = a3.glob.forward(gx)  # (B, R)
-    xs, ys = [], []
-    for b, (base, _, y) in enumerate(samples):
-        xs.append(np.concatenate([base, a3.broadcast(c[b])[:, None] / a3.scale_in[-1]], axis=1))
-        ys.append(y)
-    x, y = np.concatenate(xs), np.concatenate(ys)
-    pred, lacts = a3.local.forward(x)
-    diff = pred - y
-    loss = float(np.mean(diff * diff))
-    dy = diff * (2.0 / diff.size)
-    gw, gb, dx = a3.local.backward(lacts, dy, input_grad=True)
+    nb = len(samples)
+    step = nb if chunk is None or chunk >= nb else chunk
+    total = sum(y.size for _, _, y in samples)
     p = a3.n // a3.s
-    dc = dx[:, -1].reshape(len(samples), p, a3.s, p, a3.s).sum(axis=(2, 4)).reshape(len(samples), -1)
-    dc = dc / a3.scale_in[-1]
+    gw = gb = None
+    dcs, sq = [], []
+    for a in range(0, nb, step):
+        part = samples[a:a + step]
+        xs, ys = [], []
+        for b, (base, _, y) in enumerate(part):
+            xs.append(np.concatenate([base, a3.broadcast(c[a + b])[:, None] / a3.scale_in[-1]], axis=1))
+            ys.append(y)
+        x, y = np.concatenate(xs), np.concatenate(ys)
+        pred, lacts = a3.local.forward(x)
+        diff = pred - y
+        sq.append(diff * diff)
+        dy = diff * (2.0 / total)
+        w_, b_, dx = a3.local.backward(lacts, dy, input_grad=True)
+        if gw is None:
+            gw, gb = w_, b_
+        else:
+            gw = [u + v for u, v in zip(gw, w_)]
+            gb = [u + v for u, v in zip(gb, b_)]
+        dcs.append(dx[:, -1].reshape(len(part), p, a3.s, p, a3.s).sum(axis=(2, 4)).reshape(len(part), -1))
+    loss = float(np.mean(sq[0])) if len(sq) == 1 else float(sum(float(np.sum(v)) for v in sq) / total)
+    dc = (dcs[0] if len(dcs) == 1 else np.concatenate(dcs)) / a3.scale_in[-1]
     ggw, ggb = a3.glob.backward(gacts, dc)
     opt_l.step(a3.local.weights + a3.local.biases, gw + gb)
     opt_g.step(a3.glob.weights + a3.glob.biases, ggw + ggb)
     return loss
+
+
+def a3_loss(a3: SwarmA3, samples: list, chunk: int = 16) -> float:
+    """Mean squared error of the joint model on samples (as in `a3_train_step`), without training; not counted."""
+    gx = np.concatenate([g for _, g, _ in samples])
+    c, _ = a3.glob.forward(gx)
+    s, total = 0.0, 0
+    for a in range(0, len(samples), chunk):
+        part = samples[a:a + chunk]
+        x = np.concatenate([np.concatenate([base, a3.broadcast(c[a + b])[:, None] / a3.scale_in[-1]], axis=1)
+                            for b, (base, _, _) in enumerate(part)])
+        y = np.concatenate([t for _, _, t in part])
+        pred, _ = a3.local.forward(x)
+        s += float(np.sum((pred - y) ** 2))
+        total += y.size
+    return s / total
 
 
 def a3_train_step_flops(a3: SwarmA3, batch: int) -> int:

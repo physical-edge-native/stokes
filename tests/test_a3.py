@@ -121,3 +121,20 @@ class A3Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChunkTests(unittest.TestCase):
+    def test_chunked_step_matches_the_step_in_one_piece(self):
+        """Tolerance 1e-12 relative: chunks change only the order of floating-point sums of the gradients."""
+        rng = np.random.default_rng(7)
+        for levels in (1, 2):
+            a3 = small_a3(levels=levels, seed=8)
+            samples = samples_for(a3, rng, batch=5)
+            one, many = copy.deepcopy(a3), copy.deepcopy(a3)
+            l1 = models.a3_train_step(one, models.Adam(lr=1e-2), models.Adam(lr=1e-2), samples)
+            l2 = models.a3_train_step(many, models.Adam(lr=1e-2), models.Adam(lr=1e-2), samples, chunk=2)
+            self.assertAlmostEqual(l1, l2, delta=1e-12 * abs(l1))
+            for u, v in zip(one.local.weights + one.glob.weights, many.local.weights + many.glob.weights):
+                np.testing.assert_allclose(u, v, rtol=1e-12, atol=1e-15)
+            self.assertAlmostEqual(models.a3_loss(one, samples, chunk=2), models.a3_loss(one, samples, chunk=5),
+                                   delta=1e-12)
