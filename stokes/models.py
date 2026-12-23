@@ -271,10 +271,12 @@ class GlobalA1:
         net = MLP([n_in, width, width, n * n], seed)
         return GlobalA1(net, list(faces), n, levels, np.ones(n_in), 1.0)
 
-    def inputs(self, history: tuple, q: np.ndarray | None) -> np.ndarray:
+    def inputs(self, history, q: np.ndarray | None) -> np.ndarray:
+        history = history if isinstance(history, tuple) else (history,)
         return history_inputs(history[: self.levels], q) / self.scale_in
 
-    def step(self, history: tuple, q: np.ndarray | None = None) -> np.ndarray:
+    def step(self, history, q: np.ndarray | None = None) -> np.ndarray:
+        history = history if isinstance(history, tuple) else (history,)
         du, _ = self.net.forward(self.inputs(history, q))
         new = history[0] + (du[0] * self.scale_out).reshape(self.n, self.n)
         for f in range(4):
