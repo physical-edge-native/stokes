@@ -221,6 +221,107 @@ class A5Adapter(Adapter):
         return model.inference_columns(self.cfg.n, self.cfg.region)
 
 
+class A4Arm:
+    """A4 as an arm of the harness. The state is (history newest first, the field before the last step or None).
+    Rule (a): one mask per scenario. Rule (b): before each step, the regions whose mean absolute change from the
+    field before the last step to the current field (after nudging) is below the stored threshold are solved
+    classically; at the first step there is no last step, so every region is learned. The arm counts the regions and
+    region-steps it solved classically."""
+
+    def __init__(self, a2, kind, scenario, region, rule, threshold=None):
+        self.kind, self.rule, self.threshold, self.s = kind, rule, threshold, region
+        n = scenario.n
+        p = n // region
+        mask = (models.region_mask_from_sources(n, region, scenario.sources, scenario.dt, scenario.steps)
+                if rule == "a" else np.zeros((p, p), dtype=bool))
+        self.a4 = models.SwarmA4(a2, kind, scenario.h, scenario.dt, region, mask)
+        self.levels = a2.levels
+        self.region_steps = 0
+        self.classical_region_steps = 0
+
+    def start(self, u):
+        u = np.array(u, dtype=np.float64)
+        return (tuple(u.copy() for _ in range(self.levels)), None)
+
+    def step(self, state, q):
+        hist, prev = state
+        if self.rule == "b":
+            p = hist[0].shape[0] // self.s
+            self.a4.mask = (models.region_mask_from_change(prev, hist[0], self.s, self.threshold)
+                            if prev is not None else np.zeros((p, p), dtype=bool))
+        self.region_steps += self.a4.mask.size
+        self.classical_region_steps += int(self.a4.mask.sum())
+        new = self.a4.step(hist if self.levels > 1 else hist[0], q)
+        return ((new,) + hist[:-1], hist[0].copy())
+
+    def field(self, state):
+        return state[0][0]
+
+    def nudge(self, state, positions, readings, gamma):
+        hist, prev = state
+        return ((harness.nudge(hist[0], positions, readings, gamma),) + hist[1:], prev)
+
+    def copy(self, state):
+        hist, prev = state
+        return (tuple(h.copy() for h in hist), None if prev is None else prev.copy())
+
+
+class A4Adapter(A2Adapter):
+    """A4 (design record, section 3; measure 4): A2's swarm, trained exactly as A2 (the same sample, trials and
+    seeds), with the regions chosen by rule (a) or rule (b) solved by Dyne's stencil and no correction. Only the
+    evaluation differs from A2. Rule (b)'s threshold comes from the fixed training sample's trajectories (every
+    step of each), is computed once and stored with the run."""
+
+    rule = "a"
+
+    def __init__(self, kind: str, cfg: Config):
+        super().__init__(kind, cfg)
+        self.name = "A4" + self.rule
+        self.threshold = None
+        self.shares = []  # per evaluated scenario: (split, index, region share, region-step share)
+        if self.rule == "b":
+            trajs = sorted({i for i, _ in training_sample(cfg, self.levels)})
+            fields = [list(data.trajectory(data.scenario(kind, cfg.n, cfg.steps, cfg.master_seed, "train", i)))
+                      for i in trajs]
+            self.threshold = models.rule_b_threshold(fields)
+
+    def arm(self, model, scenario=None):
+        a = A4Arm(model, self.kind, scenario, self.cfg.region, self.rule, self.threshold)
+        self.shares.append(a)
+        return a
+
+    def classical_share(self) -> float:
+        done = [a for a in self.shares if a.region_steps]
+        return float(np.mean([a.classical_region_steps / a.region_steps for a in done])) if done else 0.0
+
+    def extra(self) -> dict:
+        per = [{"region_steps": a.region_steps, "classical_region_steps": a.classical_region_steps,
+                "share": a.classical_region_steps / a.region_steps if a.region_steps else 0.0} for a in self.shares]
+        return {"rule": self.rule,
+                "rule_text": ("(a) regions in which no given source is ever placed during the run" if self.rule == "a"
+                              else "(b) regions whose mean absolute change over the last step is below "
+                                   f"{models.RULE_B_FRACTION:.0%} of the training set's mean absolute change per step"),
+                "rule_b_threshold": self.threshold, "rule_b_fraction": models.RULE_B_FRACTION if self.rule == "b"
+                else None, "per_scenario_classical_share": per,
+                "note": "shares of the last evaluation (the last seed on the test set); classical regions count "
+                        "inference only"}
+
+    def counts(self, model) -> dict:
+        n, s = self.cfg.n, self.cfg.region
+        per_classical = models.HEAT_POINT_FLOPS if self.kind == "heat" else models.WAVE_POINT_FLOPS
+        per_learned = models.dense_flops(model.net.widths, 1)
+        share = self.classical_share()
+        return {"total": n * n * (share * per_classical + (1 - share) * per_learned), "central": 0,
+                "largest_edge": s * s * per_learned, "classical_share": share,
+                "parameters": model.net.parameters,
+                "note": "total at the measured mean share of region-steps solved classically; the largest edge "
+                        "region is a learned one"}
+
+
+class A4bAdapter(A4Adapter):
+    rule = "b"
+
+
 class ReferenceAdapter(Adapter):
     """R: the classical reference alone (Dyne's 128² stencil against the 2x finer truth); nothing to train."""
 
@@ -243,7 +344,8 @@ class ReferenceAdapter(Adapter):
         return {"total": n * n * per, "central": 0, "largest_edge": s * s * per, "parameters": 0}
 
 
-ARMS = {"A1": A1Adapter, "A2": A2Adapter, "A5": A5Adapter, "R": ReferenceAdapter}
+ARMS = {"A1": A1Adapter, "A2": A2Adapter, "A4a": A4Adapter, "A4b": A4bAdapter, "A5": A5Adapter,
+        "R": ReferenceAdapter}
 
 
 # ---------- the driver ----------
@@ -352,6 +454,8 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None) -> d
         seeds = []
         for seed in range(cfg.seeds):
             model, curve = train_one(width, lr, batch, seed, scales)
+            if hasattr(ad, "shares"):
+                ad.shares = []
             errors = _evaluate_all(ad, model, kind, cfg, "test", cfg.test, cfg.horizons)
             seeds.append({"seed": seed, "curve": curve.rows, "errors": errors,
                           "first_horizon_over_epsilon": harness.first_horizon_over(
@@ -366,6 +470,8 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None) -> d
                              "tie_break_used": picked["tie_break_used"]},
             "seeds": seeds, "summary": {k: harness.summary([s["errors"][k] for s in seeds]) for k in seeds[0]["errors"]},
             "counts": ad.counts(last_model)})
+    if hasattr(ad, "extra"):
+        record["arm_details"] = ad.extra()
     record["wall_clock_seconds_for_reference_only"] = time.time() - t0
     if out_path:
         with open(out_path, "w") as f:
