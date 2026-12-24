@@ -78,7 +78,7 @@ class MoreArmsTests(unittest.TestCase):
         self.assertEqual(rec["trials"], [])
         self.assertIn("skipped", rec["trial_step"])
         self.assertEqual(rec["counts"]["parameters"], 0)
-        self.assertEqual(sorted(protocol.ARMS), ["A1", "A2", "A3", "A4a", "A4b", "A5", "R"])
+        self.assertEqual(sorted(protocol.ARMS), ["A1", "A2", "A3", "A4a", "A4b", "A5", "A6", "R"])
 
 
 class A4Tests(unittest.TestCase):
@@ -149,3 +149,18 @@ class A3DriverTests(unittest.TestCase):
             protocol.run("A3", "heat", cfg)
         with self.assertRaises(ValueError):
             protocol.run("A3", "wave", cfg, a1_record=protocol.run("A1", "heat", cfg))
+
+
+class A6DriverTests(unittest.TestCase):
+    def test_a6_end_to_end_with_its_width_search(self):
+        cfg = protocol.CONFIGS["ci"]
+        for kind in ("heat", "wave"):
+            rec = protocol.run("A6", kind, cfg)
+            ws = rec["width_search"]
+            self.assertIn(ws["width"], cfg.a6_widths)
+            self.assertIn("#47", ws["rule"])
+            self.assertEqual(len(rec["trials"]) % len(cfg.trials), 0)
+            self.assertEqual(len(rec["seeds"]), cfg.seeds)
+            self.assertIn("token_per_device", rec["counts"])
+            ops = [r[1] for r in rec["seeds"][0]["curve"]]
+            self.assertEqual(ops, sorted(ops))
