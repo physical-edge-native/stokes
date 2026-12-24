@@ -4,6 +4,7 @@ Written by an AI assistant (Claude Code)."""
 import dataclasses
 import json
 import os
+import sys
 import tempfile
 import unittest
 
@@ -164,3 +165,34 @@ class A6DriverTests(unittest.TestCase):
             self.assertIn("token_per_device", rec["counts"])
             ops = [r[1] for r in rec["seeds"][0]["curve"]]
             self.assertEqual(ops, sorted(ops))
+
+
+def _comparable(rec):
+    rec = json.loads(json.dumps(rec))
+    for k in ("wall_clock_seconds_for_reference_only", "machine", "state_dir_models"):
+        rec.pop(k, None)
+    return rec
+
+
+class ResumeTests(unittest.TestCase):
+    def test_a_run_stopped_after_its_trials_continues_to_the_same_record(self):
+        cfg = protocol.CONFIGS["ci"]
+        whole = _comparable(protocol.run("A2", "heat", cfg))
+        with tempfile.TemporaryDirectory() as tmp:
+            protocol.run("A2", "heat", cfg, state_dir=tmp)
+            for f in os.listdir(tmp):
+                if f.startswith("seed-") or f.startswith("model-"):
+                    os.remove(os.path.join(tmp, f))  # as if stopped after the trials
+            self.assertEqual(_comparable(protocol.run("A2", "heat", cfg, state_dir=tmp)), whole)
+            self.assertEqual(_comparable(protocol.run("A2", "heat", cfg, state_dir=tmp)), whole)  # all saved
+            self.assertEqual(len([f for f in os.listdir(tmp) if f.endswith(".pkl")]), cfg.seeds)
+            with self.assertRaises(ValueError):
+                protocol.run("A2", "wave", cfg, state_dir=tmp)  # another run's directory
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "fork-based processes are used on Linux runs only")
+    def test_parallel_processes_give_the_same_record(self):
+        cfg = protocol.CONFIGS["ci"]
+        for arm in ("A2", "A6"):
+            one = _comparable(protocol.run(arm, "wave", cfg))
+            with tempfile.TemporaryDirectory() as tmp:
+                self.assertEqual(_comparable(protocol.run(arm, "wave", cfg, state_dir=tmp, jobs=2)), one)

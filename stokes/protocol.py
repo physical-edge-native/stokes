@@ -499,6 +499,75 @@ ARMS = {"A1": A1Adapter, "A2": A2Adapter, "A3": A3Adapter, "A4a": A4Adapter, "A4
         "A6": A6Adapter, "R": ReferenceAdapter}
 
 
+# ---------- saving and resuming, parallel processes ----------
+
+_POOL_FN = {}
+
+
+def _pool_work(i):
+    return _POOL_FN["fn"](i)
+
+
+class _Store:
+    """Saved pieces of one run (JSON per piece, pickled models), keyed by name. Without a directory nothing is saved.
+    A directory holds one arm, field and configuration only: a mismatch is refused."""
+
+    def __init__(self, state_dir, arm, kind, cfg):
+        self.dir = Path(state_dir) if state_dir else None
+        if self.dir is None:
+            return
+        self.dir.mkdir(parents=True, exist_ok=True)
+        ident = {"arm": arm, "field": kind, "config": json.loads(json.dumps(asdict(cfg)))}
+        f = self.dir / "run.json"
+        if f.exists():
+            if json.loads(f.read_text()) != ident:
+                raise ValueError(f"{self.dir} holds another run")
+        else:
+            f.write_text(json.dumps(ident, indent=1))
+
+    def _path(self, key):
+        return self.dir / f"{key}.json"
+
+    def has(self, key) -> bool:
+        return self.dir is not None and self._path(key).exists()
+
+    def load(self, key):
+        return json.loads(self._path(key).read_text())
+
+    def put(self, key, value):
+        if self.dir is not None:
+            tmp = self._path(key).with_suffix(".tmp")
+            tmp.write_text(json.dumps(value))
+            os.replace(tmp, self._path(key))  # whole pieces only, even if stopped while writing
+        return json.loads(json.dumps(value))  # the same types whether saved or not (tuples become lists)
+
+    def get(self, key, fn):
+        return self.load(key) if self.has(key) else self.put(key, fn())
+
+    def many(self, keys, fn, jobs):
+        """fn(i) for every key not saved yet, in `jobs` processes (fork) when jobs > 1; saved as each finishes."""
+        todo = [i for i, k in enumerate(keys) if not self.has(k)]
+        done = {}
+        if jobs > 1 and len(todo) > 1:
+            import multiprocessing as mp
+            _POOL_FN["fn"] = fn
+            with mp.get_context("fork").Pool(min(jobs, len(todo))) as pool:
+                for i, v in zip(todo, pool.imap(_pool_work, todo)):
+                    done[i] = self.put(keys[i], v)
+        else:
+            for i in todo:
+                done[i] = self.put(keys[i], fn(i))
+        return [done[i] if i in done else self.load(k) for i, k in enumerate(keys)]
+
+    def save_model(self, key, model):
+        if self.dir is not None:
+            import pickle
+            tmp = self.dir / f"{key}.tmp"
+            with open(tmp, "wb") as f:
+                pickle.dump(model, f)
+            os.replace(tmp, self.dir / f"{key}.pkl")
+
+
 # ---------- the driver ----------
 
 TIE = 1e-12  # coordinator's decision on #57
@@ -524,7 +593,9 @@ def machine() -> dict:
     return {"platform": platform.platform(), "processor": platform.processor() or platform.machine(),
             "cpus": os.cpu_count(), "python": platform.python_version(), "numpy": np.__version__,
             "stokes_commit": git("rev-parse", "HEAD"),
-            "dyne_pin": (ROOT / "tools" / "DYNE_REV").read_text().strip()}
+            "dyne_pin": (ROOT / "tools" / "DYNE_REV").read_text().strip(),
+            "blas_threads": {k: os.environ.get(k) for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS",
+                                                            "MKL_NUM_THREADS")}}
 
 
 def _evaluate_all(ad, model, kind, cfg, split, count, horizons):
@@ -537,8 +608,12 @@ def _evaluate_all(ad, model, kind, cfg, split, count, horizons):
     return {str(k): float(np.mean([e[k] for e in per_traj])) for k in horizons}
 
 
-def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_record: dict | None = None) -> dict:
-    """`a1_record`: A1's run record of the same field and configuration; A3 needs it for its global model's limit."""
+def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_record: dict | None = None,
+        state_dir: str | None = None, jobs: int = 1) -> dict:
+    """`a1_record`: A1's run record of the same field and configuration; A3 needs it for its global model's limit.
+    `state_dir`: where each finished trial, width check and seed (with its trained model) is saved; a run started
+    again with the same directory continues from what is there. `jobs`: processes that train trials (then seeds) at
+    the same time; the record does not depend on it."""
     t0 = time.time()
     ad = ARMS[arm_name](kind, cfg)
     if hasattr(ad, "set_a1"):
@@ -566,6 +641,7 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_r
         vpicks = [(i, int(t)) for i in range(cfg.validation)
                   for t in sorted(vrng.choice(np.arange(1, cfg.steps), size=cfg.validation_steps, replace=False))]
         val_items = gather(cfg, kind, "validation", vpicks, ad.levels)
+        store = _Store(state_dir, arm_name, kind, cfg)
 
         def train_one(width, lr, batch, seed, scales):
             model = ad.make(seed, width)
@@ -578,21 +654,28 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_r
         widths = ad.widths()
         search = []
         for width in widths:
-            scales = ad.fit_scales(ad.make(0, width), train_items)  # training sample only
-            trials = []
-            for lr, batch in cfg.trials:
+            scales = store.get(f"scales-w{width}", lambda: ad.fit_scales(ad.make(0, width), train_items))
+
+            def trial(k, width=width, scales=scales):
+                lr, batch = cfg.trials[k]
                 model, curve = train_one(width, lr, batch, 0, scales)
-                trials.append({"width": width, "lr": lr, "batch": batch, "seed": 0, "curve": curve.rows,
-                               "final_validation_loss": curve.rows[-1][2], "parameters": ad.parameters(model)})
+                return {"width": width, "lr": lr, "batch": batch, "seed": 0, "curve": curve.rows,
+                        "final_validation_loss": curve.rows[-1][2], "parameters": ad.parameters(model)}
+
+            trials = store.many([f"trial-w{width}-{k}" for k in range(len(cfg.trials))], trial, jobs)
             chosen, tie_break = choose_trial(trials)
             entry = {"width": width, "scales": scales, "trials": trials, "chosen": chosen, "tie_break_used": tie_break}
-            if len(widths) > 1:  # A1's width search: validation forecasts of the chosen trial
-                lr, batch = cfg.trials[chosen]
-                model, _ = train_one(width, lr, batch, 0, scales)
-                k = 64 if 64 in cfg.horizons else max(cfg.horizons)
-                verr = _evaluate_all(ad, model, kind, cfg, "validation", cfg.validation, (k,))[str(k)]
-                entry.update({"validation_horizon": k, "validation_error": verr,
-                              "reaches_epsilon": verr <= harness.EPSILON})
+            if len(widths) > 1:  # width search (A1, A6): validation forecasts of the chosen trial
+
+                def check(width=width, scales=scales, chosen=chosen):
+                    lr, batch = cfg.trials[chosen]
+                    model, _ = train_one(width, lr, batch, 0, scales)
+                    k = 64 if 64 in cfg.horizons else max(cfg.horizons)
+                    verr = _evaluate_all(ad, model, kind, cfg, "validation", cfg.validation, (k,))[str(k)]
+                    return {"validation_horizon": k, "validation_error": verr,
+                            "reaches_epsilon": verr <= harness.EPSILON}
+
+                entry.update(store.get(f"check-w{width}", check))
             search.append(entry)
             if len(widths) > 1 and entry["reaches_epsilon"]:
                 break
@@ -600,7 +683,7 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_r
             picked = next((e for e in search if e["reaches_epsilon"]), search[-1])
             record["width_search"] = {
                 "rule": getattr(ad, "width_rule", "smallest width whose chosen trial (seed 0) reaches validation "
-                                                          "e_num <= epsilon (#29, #37)"),
+                                                  "e_num <= epsilon (#29, #37)"),
                 "reached": bool(picked["reaches_epsilon"]), "width": picked["width"],
                 "note": None if picked["reaches_epsilon"] else "no width reached epsilon; the widest is used and "
                                                                 "this is reported as such"}
@@ -608,16 +691,30 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_r
             picked = search[0]
         width, scales, chosen = picked["width"], picked["scales"], picked["chosen"]
         lr, batch = cfg.trials[chosen]
-        seeds = []
-        for seed in range(cfg.seeds):
+
+        def one_seed(seed):
             model, curve = train_one(width, lr, batch, seed, scales)
             if hasattr(ad, "shares"):
                 ad.shares = []
             errors = _evaluate_all(ad, model, kind, cfg, "test", cfg.test, cfg.horizons)
-            seeds.append({"seed": seed, "curve": curve.rows, "errors": errors,
-                          "first_horizon_over_epsilon": harness.first_horizon_over(
-                              {int(k): v for k, v in errors.items()})})
-            last_model = model
+            out = {"seed": seed, "curve": curve.rows, "errors": errors,
+                   "first_horizon_over_epsilon": harness.first_horizon_over({int(k): v for k, v in errors.items()}),
+                   "counts": ad.counts(model)}
+            if hasattr(ad, "extra"):
+                out["arm_details"] = ad.extra()
+            store.save_model(f"model-seed{seed}", model)
+            return out
+
+        seeds = store.many([f"seed-{k}" for k in range(cfg.seeds)], one_seed, jobs)
+        last = seeds[-1]
+        if "arm_details" in last:
+            details = last.pop("arm_details")
+            for s_ in seeds:
+                s_.pop("arm_details", None)
+            record["arm_details"] = details
+        counts = last["counts"]
+        for s_ in seeds:
+            s_.pop("counts", None)
         record.update({
             "training_sample": sample, "scales": scales,
             "trials": [t for e in search for t in e["trials"]],
@@ -626,8 +723,10 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_r
                                      "parameters, then lower index (#57)",
                              "tie_break_used": picked["tie_break_used"]},
             "seeds": seeds, "summary": {k: harness.summary([s["errors"][k] for s in seeds]) for k in seeds[0]["errors"]},
-            "counts": ad.counts(last_model)})
-    if hasattr(ad, "extra"):
+            "counts": counts})
+        if state_dir:
+            record["state_dir_models"] = sorted(str(p_) for p_ in Path(state_dir).glob("model-seed*.pkl"))
+    if hasattr(ad, "extra") and "arm_details" not in record:
         record["arm_details"] = ad.extra()
     record["wall_clock_seconds_for_reference_only"] = time.time() - t0
     if out_path:
