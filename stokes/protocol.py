@@ -117,8 +117,9 @@ class Adapter:
     def parameters(self, model) -> int:
         return model.net.parameters
 
-    def train(self, model, x, y, xv, yv, lr, batch, epochs, seed):
-        return harness.train(model.net, x, y, xv, yv, lr=lr, batch=batch, epochs=epochs, seed=seed)
+    def train(self, model, x, y, xv, yv, lr, batch, epochs, seed, checkpoint=None):
+        return harness.train(model.net, x, y, xv, yv, lr=lr, batch=batch, epochs=epochs, seed=seed,
+                             checkpoint=checkpoint)
 
     def apply_scales(self, model, scales):
         model.scale_in = np.asarray(scales["scale_in"])
@@ -288,20 +289,21 @@ class A3Adapter(Adapter):
                 ((nxt - h[0]).reshape(-1, 1)) / scales["scale_out"]) for h, q, nxt in items]
         return out, None
 
-    def train(self, model, x, y, xv, yv, lr, batch, epochs, seed):
-        if epochs > harness.EPOCH_LIMIT:
-            raise ValueError("the training limit is fixed at 200 epochs")
-        rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([seed, 33])))
+    def train(self, model, x, y, xv, yv, lr, batch, epochs, seed, checkpoint=None):
         opt_l, opt_g = models.Adam(lr=lr), models.Adam(lr=lr)
-        curve, ops = harness.Curve(), 0
-        for epoch in range(1, epochs + 1):
+
+        def body(rng):
             order = rng.permutation(len(x))
+            ops = 0
             for a in range(0, len(x), batch):
                 part = [x[i] for i in order[a:a + batch]]
                 models.a3_train_step(model, opt_l, opt_g, part, chunk=self.cfg.a3_chunk)
                 ops += models.a3_train_step_flops(model, len(part))
-            curve.add(epoch, ops, models.a3_loss(model, xv, chunk=self.cfg.a3_chunk))
-        return curve
+            return ops
+
+        return harness.epoch_loop(epochs, seed, {"local": model.local, "glob": model.glob, "opt_l": opt_l,
+                                                 "opt_g": opt_g}, body,
+                                  lambda: models.a3_loss(model, xv, chunk=self.cfg.a3_chunk), checkpoint)
 
     def arm(self, model, scenario=None):
         return harness.HistoryArm(model, self.levels) if self.levels > 1 else harness.FieldArm(model)
@@ -350,23 +352,25 @@ class A6Adapter(Adapter):
         x, y = self.raw(model, items)
         return x / np.asarray(scales["scale_in"]), y / scales["scale_out"]
 
-    def train(self, model, x, y, xv, yv, lr, batch, epochs, seed):
-        if epochs > harness.EPOCH_LIMIT:
-            raise ValueError("the training limit is fixed at 200 epochs")
-        rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([seed, 33])))
+    def train(self, model, x, y, xv, yv, lr, batch, epochs, seed, checkpoint=None):
         opt = models.Adam(lr=lr)
-        curve, ops = harness.Curve(), 0
         ch = self.cfg.a6_chunk
-        for epoch in range(1, epochs + 1):
+
+        def body(rng):
             order = rng.permutation(len(x))
+            ops = 0
             for a in range(0, len(x), batch):
                 idx = order[a:a + batch]
                 tr.train_step(model.net, opt, x[idx], y[idx])
                 ops += tr.train_step_flops(model.net, len(idx))
+            return ops
+
+        def validation():
             sq = sum(float(np.sum((model.net.forward(xv[b:b + ch])[0] - yv[b:b + ch]) ** 2))
                      for b in range(0, len(xv), ch))
-            curve.add(epoch, ops, sq / yv.size)
-        return curve
+            return sq / yv.size
+
+        return harness.epoch_loop(epochs, seed, {"net": model.net, "opt": opt}, body, validation, checkpoint)
 
     def counts(self, model) -> dict:
         return model.inference_columns()
@@ -512,8 +516,9 @@ class _Store:
     """Saved pieces of one run (JSON per piece, pickled models), keyed by name. Without a directory nothing is saved.
     A directory holds one arm, field and configuration only: a mismatch is refused."""
 
-    def __init__(self, state_dir, arm, kind, cfg):
+    def __init__(self, state_dir, arm, kind, cfg, checkpoint_seconds=300.0, progress=False):
         self.dir = Path(state_dir) if state_dir else None
+        self.checkpoint_seconds, self.progress = checkpoint_seconds, progress
         if self.dir is None:
             return
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -542,7 +547,37 @@ class _Store:
         return json.loads(json.dumps(value))  # the same types whether saved or not (tuples become lists)
 
     def get(self, key, fn):
-        return self.load(key) if self.has(key) else self.put(key, fn())
+        if self.has(key):
+            return self.load(key)
+        v = self.put(key, fn())
+        self.drop_checkpoint(key)
+        return v
+
+    def checkpoint(self, key):
+        """A checkpoint for the training of piece `key`, or None without a directory or a key."""
+        if self.dir is None or key is None:
+            return None
+        return harness.Checkpoint(self.dir / f"{key}.ckpt", self.checkpoint_seconds, self.progress)
+
+    def drop_checkpoint(self, key):
+        if self.dir is not None and (self.dir / f"{key}.ckpt").exists():
+            os.remove(self.dir / f"{key}.ckpt")  # the piece itself is saved
+
+    def get_pickle(self, key, fn):
+        """Large inputs (gathered fields), pickled; computed once per directory."""
+        import pickle
+        if self.dir is None:
+            return fn()
+        f = self.dir / f"{key}.pkl"
+        if f.exists():
+            with open(f, "rb") as h:
+                return pickle.load(h)
+        v = fn()
+        tmp = self.dir / f"{key}.pkl.tmp"
+        with open(tmp, "wb") as h:
+            pickle.dump(v, h, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, f)
+        return v
 
     def many(self, keys, fn, jobs):
         """fn(i) for every key not saved yet, in `jobs` processes (fork) when jobs > 1; saved as each finishes."""
@@ -554,9 +589,11 @@ class _Store:
             with mp.get_context("fork").Pool(min(jobs, len(todo))) as pool:
                 for i, v in zip(todo, pool.imap(_pool_work, todo)):
                     done[i] = self.put(keys[i], v)
+                    self.drop_checkpoint(keys[i])
         else:
             for i in todo:
                 done[i] = self.put(keys[i], fn(i))
+                self.drop_checkpoint(keys[i])
         return [done[i] if i in done else self.load(k) for i, k in enumerate(keys)]
 
     def save_model(self, key, model):
@@ -609,11 +646,14 @@ def _evaluate_all(ad, model, kind, cfg, split, count, horizons):
 
 
 def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_record: dict | None = None,
-        state_dir: str | None = None, jobs: int = 1) -> dict:
+        state_dir: str | None = None, jobs: int = 1, checkpoint_seconds: float = 300.0,
+        progress: bool = False) -> dict:
     """`a1_record`: A1's run record of the same field and configuration; A3 needs it for its global model's limit.
     `state_dir`: where each finished trial, width check and seed (with its trained model) is saved; a run started
     again with the same directory continues from what is there. `jobs`: processes that train trials (then seeds) at
-    the same time; the record does not depend on it."""
+    the same time; the record does not depend on it. `checkpoint_seconds`: how often a training in progress is
+    saved, so that it continues from its last saved epoch (the same result as without stopping). The gathered
+    training and validation fields are saved in the directory too. `progress`: print a line at each checkpoint."""
     t0 = time.time()
     ad = ARMS[arm_name](kind, cfg)
     if hasattr(ad, "set_a1"):
@@ -636,19 +676,21 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_r
                        "counts": ad.counts(model)})
     else:
         sample = training_sample(cfg, ad.levels)
-        train_items = gather(cfg, kind, "train", sample, ad.levels)
+        store = _Store(state_dir, arm_name, kind, cfg, checkpoint_seconds, progress)
+        train_items = store.get_pickle(f"items-train-l{ad.levels}", lambda: gather(cfg, kind, "train", sample,
+                                                                                  ad.levels))
         vrng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([SAMPLE_SEED, 1])))
         vpicks = [(i, int(t)) for i in range(cfg.validation)
                   for t in sorted(vrng.choice(np.arange(1, cfg.steps), size=cfg.validation_steps, replace=False))]
-        val_items = gather(cfg, kind, "validation", vpicks, ad.levels)
-        store = _Store(state_dir, arm_name, kind, cfg)
+        val_items = store.get_pickle(f"items-validation-l{ad.levels}", lambda: gather(cfg, kind, "validation",
+                                                                                     vpicks, ad.levels))
 
-        def train_one(width, lr, batch, seed, scales):
+        def train_one(width, lr, batch, seed, scales, key=None):
             model = ad.make(seed, width)
             ad.apply_scales(model, scales)
             x, y = ad.pairs(model, train_items, scales)
             xv, yv = ad.pairs(model, val_items, scales)
-            curve = ad.train(model, x, y, xv, yv, lr, batch, cfg.epochs, seed)
+            curve = ad.train(model, x, y, xv, yv, lr, batch, cfg.epochs, seed, checkpoint=store.checkpoint(key))
             return model, curve
 
         widths = ad.widths()
@@ -658,7 +700,7 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_r
 
             def trial(k, width=width, scales=scales):
                 lr, batch = cfg.trials[k]
-                model, curve = train_one(width, lr, batch, 0, scales)
+                model, curve = train_one(width, lr, batch, 0, scales, key=f"trial-w{width}-{k}")
                 return {"width": width, "lr": lr, "batch": batch, "seed": 0, "curve": curve.rows,
                         "final_validation_loss": curve.rows[-1][2], "parameters": ad.parameters(model)}
 
@@ -669,7 +711,7 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_r
 
                 def check(width=width, scales=scales, chosen=chosen):
                     lr, batch = cfg.trials[chosen]
-                    model, _ = train_one(width, lr, batch, 0, scales)
+                    model, _ = train_one(width, lr, batch, 0, scales, key=f"check-w{width}")
                     k = 64 if 64 in cfg.horizons else max(cfg.horizons)
                     verr = _evaluate_all(ad, model, kind, cfg, "validation", cfg.validation, (k,))[str(k)]
                     return {"validation_horizon": k, "validation_error": verr,
@@ -693,7 +735,7 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_r
         lr, batch = cfg.trials[chosen]
 
         def one_seed(seed):
-            model, curve = train_one(width, lr, batch, seed, scales)
+            model, curve = train_one(width, lr, batch, seed, scales, key=f"seed-{seed}")
             if hasattr(ad, "shares"):
                 ad.shares = []
             errors = _evaluate_all(ad, model, kind, cfg, "test", cfg.test, cfg.horizons)

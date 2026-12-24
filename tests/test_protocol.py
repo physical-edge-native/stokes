@@ -185,7 +185,8 @@ class ResumeTests(unittest.TestCase):
                     os.remove(os.path.join(tmp, f))  # as if stopped after the trials
             self.assertEqual(_comparable(protocol.run("A2", "heat", cfg, state_dir=tmp)), whole)
             self.assertEqual(_comparable(protocol.run("A2", "heat", cfg, state_dir=tmp)), whole)  # all saved
-            self.assertEqual(len([f for f in os.listdir(tmp) if f.endswith(".pkl")]), cfg.seeds)
+            self.assertEqual(len([f for f in os.listdir(tmp) if f.startswith("model-")]), cfg.seeds)
+            self.assertFalse([f for f in os.listdir(tmp) if f.endswith(".ckpt")])  # dropped once saved
             with self.assertRaises(ValueError):
                 protocol.run("A2", "wave", cfg, state_dir=tmp)  # another run's directory
 
@@ -196,3 +197,63 @@ class ResumeTests(unittest.TestCase):
             one = _comparable(protocol.run(arm, "wave", cfg))
             with tempfile.TemporaryDirectory() as tmp:
                 self.assertEqual(_comparable(protocol.run(arm, "wave", cfg, state_dir=tmp, jobs=2)), one)
+
+
+class _StopAfter(protocol.harness.Checkpoint):
+    """Saves every epoch and stops the training (as a killed run would) right after saving epoch `stop`."""
+
+    def __init__(self, path, stop):
+        super().__init__(path, every_seconds=0.0)
+        self.stop = stop
+
+    def maybe_save(self, state, final=False):
+        super().maybe_save(state, final)
+        if state["epoch"] == self.stop:
+            raise KeyboardInterrupt
+
+
+def _arrays(obj, seen=None):
+    """Every array reachable from obj (fields, lists, dicts), in a fixed order."""
+    import numpy as np
+    if isinstance(obj, np.ndarray):
+        return [obj]
+    if isinstance(obj, (list, tuple)):
+        return [a for o in obj for a in _arrays(o)]
+    if isinstance(obj, dict):
+        return [a for k in sorted(obj) for a in _arrays(obj[k])]
+    if hasattr(obj, "__dict__"):
+        return _arrays(vars(obj))
+    return []
+
+
+class CheckpointTests(unittest.TestCase):
+    def test_a_training_stopped_part_way_continues_to_the_same_result(self):
+        import dataclasses as dc
+        cfg = dc.replace(protocol.CONFIGS["ci"], epochs=4)
+        for name, kind in (("A2", "heat"), ("A3", "wave"), ("A6", "heat")):
+            ad = protocol.ARMS[name](kind, cfg)
+            if name == "A3":
+                ad.set_a1(protocol.run("A1", kind, protocol.CONFIGS["ci"]) | {"config": dc.asdict(cfg)})
+            items = protocol.gather(cfg, kind, "train", protocol.training_sample(cfg, ad.levels), ad.levels)
+
+            def fresh():
+                m = ad.make(1)
+                sc = ad.fit_scales(ad.make(1), items)
+                ad.apply_scales(m, sc)
+                x, y = ad.pairs(m, items, sc)
+                return m, x, y
+
+            m1, x, y = fresh()
+            whole = ad.train(m1, x, y, x, y, 1e-2, 4, cfg.epochs, 1)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "t.ckpt")
+                m2, x, y = fresh()
+                with self.assertRaises(KeyboardInterrupt):
+                    ad.train(m2, x, y, x, y, 1e-2, 4, cfg.epochs, 1, checkpoint=_StopAfter(path, 2))
+                m3, x, y = fresh()  # a new process: a new model, continued from the file
+                again = ad.train(m3, x, y, x, y, 1e-2, 4, cfg.epochs, 1,
+                                 checkpoint=protocol.harness.Checkpoint(path, every_seconds=0.0))
+            self.assertEqual(again.rows, whole.rows, name)
+            a, b = _arrays(m3), _arrays(m1)
+            self.assertEqual(len(a), len(b))
+            self.assertTrue(len(a) > 0 and all(u.shape == v.shape and (u == v).all() for u, v in zip(a, b)), name)

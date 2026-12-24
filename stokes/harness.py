@@ -13,6 +13,7 @@ sensors (`Arm`); how it is split over regions is the arm's own business and show
 from __future__ import annotations
 
 import itertools
+import time
 from dataclasses import dataclass, field
 from typing import Callable, Protocol
 
@@ -194,26 +195,85 @@ class Curve:
         return rows[-1]
 
 
-def train(net: models.MLP, x: np.ndarray, y: np.ndarray, xv: np.ndarray, yv: np.ndarray, lr: float, batch: int,
-          epochs: int, seed: int, on_epoch: Callable | None = None) -> Curve:
-    """Mean-squared-error training in shuffled minibatches, recording the learning curve. Operations are counted from
-    shapes (models.train_step_flops, equal to the running count by tests); validation is not counted as training."""
+class Checkpoint:
+    """A training's state saved to one file (pickle) at most every `every_seconds`, so a training stopped part-way
+    continues from its last saved epoch with the same result as an uninterrupted one. Written whole, then renamed."""
+
+    def __init__(self, path, every_seconds: float = 300.0, log: bool = False):
+        self.path, self.every, self.log = str(path), every_seconds, log
+        self.last = time.time()
+
+    def load(self):
+        import os
+        import pickle
+        if not os.path.exists(self.path):
+            return None
+        with open(self.path, "rb") as f:
+            return pickle.load(f)
+
+    def maybe_save(self, state: dict, final: bool = False) -> None:
+        import os
+        import pickle
+        now = time.time()
+        if not final and now - self.last < self.every:
+            return
+        tmp = self.path + ".tmp"
+        with open(tmp, "wb") as f:
+            pickle.dump(state, f)
+        os.replace(tmp, self.path)
+        self.last = now
+        if self.log:
+            print(f"checkpoint {self.path} epoch {state['epoch']}", flush=True)
+
+
+def epoch_loop(epochs: int, seed: int, objects: dict, epoch_body: Callable, validation: Callable,
+               checkpoint: Checkpoint | None = None) -> Curve:
+    """The loop shared by every arm's training: per epoch, `epoch_body(rng)` trains on one shuffled pass and returns
+    its counted operations, then `validation()` gives the validation loss. `objects` (networks, optimisers) are the
+    state saved in a checkpoint together with the shuffling generator, the curve and the operations so far."""
     if epochs > EPOCH_LIMIT:
         raise ValueError("the training limit is fixed at 200 epochs")
     rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([seed, 33])))
+    curve, ops, start = Curve(), 0, 1
+    saved = checkpoint.load() if checkpoint else None
+    if saved is not None:
+        for name, obj in objects.items():
+            obj.__dict__.update(saved["objects"][name].__dict__)
+        rng.bit_generator.state = saved["rng"]
+        curve.rows, ops, start = list(saved["rows"]), saved["ops"], saved["epoch"] + 1
+    for epoch in range(start, epochs + 1):
+        ops += epoch_body(rng)
+        curve.add(epoch, ops, validation())
+        if checkpoint:
+            checkpoint.maybe_save({"objects": objects, "rng": rng.bit_generator.state, "rows": curve.rows,
+                                   "ops": ops, "epoch": epoch}, final=epoch == epochs)
+    return curve
+
+
+def train(net: models.MLP, x: np.ndarray, y: np.ndarray, xv: np.ndarray, yv: np.ndarray, lr: float, batch: int,
+          epochs: int, seed: int, on_epoch: Callable | None = None, checkpoint: Checkpoint | None = None) -> Curve:
+    """Mean-squared-error training in shuffled minibatches, recording the learning curve. Operations are counted from
+    shapes (models.train_step_flops, equal to the running count by tests); validation is not counted as training."""
     opt = models.Adam(lr=lr)
-    curve, ops = Curve(), 0
-    for epoch in range(1, epochs + 1):
+    state = {"epoch": 0}
+
+    def body(rng):
         order = rng.permutation(len(x))
+        ops = 0
         for a in range(0, len(x), batch):
             idx = order[a:a + batch]
             models.train_step(net, opt, x[idx], y[idx])
             ops += models.train_step_flops(net.widths, len(idx))
+        return ops
+
+    def validation():
         pred, _ = net.forward(xv)
-        curve.add(epoch, ops, float(np.mean((pred - yv) ** 2)))
+        state["epoch"] += 1
         if on_epoch:
-            on_epoch(epoch, net)
-    return curve
+            on_epoch(state["epoch"], net)
+        return float(np.mean((pred - yv) ** 2))
+
+    return epoch_loop(epochs, seed, {"net": net, "opt": opt}, body, validation, checkpoint)
 
 
 # ---------- summaries over seeds ----------
