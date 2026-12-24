@@ -30,6 +30,7 @@ def main() -> int:
     p.add_argument("--out", required=True)
     p.add_argument("--state-dir", help="save finished trials and seeds here, and continue from them when run again")
     p.add_argument("--jobs", type=int, default=1, help="processes training trials (then seeds) at once (fork; used on Linux)")
+    p.add_argument("--progress", action="store_true", help="print a line at each checkpoint")
     p.add_argument("--a1-record", help="A1's run record of the same field and configuration (needed by A3)")
     a = p.parse_args()
     a1 = None
@@ -38,7 +39,7 @@ def main() -> int:
         with open(a.a1_record) as f:
             a1 = json.load(f)
     rec = protocol.run(a.arm, a.field, protocol.CONFIGS[a.config], a.out, a1_record=a1,
-                       state_dir=a.state_dir, jobs=a.jobs)
+                       state_dir=a.state_dir, jobs=a.jobs, progress=a.progress)
     print(f"{rec['arm']} {rec['field']} ({a.config}): {len(rec['trials'])} trials, {len(rec['seeds'])} seeds, "
           f"record written to {a.out}")
     return 0
