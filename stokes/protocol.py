@@ -106,6 +106,23 @@ def gather(cfg: Config, kind: str, split: str, picks: list, levels: int) -> list
 
 # ---------- arm adapters ----------
 
+def _stack(xs: list, ys: list):
+    """np.concatenate of the arrays the callables give, filled into one preallocated array each, so the pieces and
+    the whole are not held together (A2's 32.8 million validation rows). Same values as np.concatenate."""
+    out = []
+    for parts in (xs, ys):
+        first = parts[0]()
+        whole = np.empty((len(first) * len(parts),) + first.shape[1:])
+        whole[:len(first)] = first
+        for i, f in enumerate(parts[1:], 1):
+            v = f()
+            if len(v) != len(first):
+                raise ValueError("every item must give the same number of rows")
+            whole[i * len(first):(i + 1) * len(first)] = v
+        out.append(whole)
+    return out[0], out[1]
+
+
 class Adapter:
     """What an arm supplies to the driver. Defaults fit an arm whose trainable part is one dense network `model.net`."""
 
@@ -143,9 +160,8 @@ class A2Adapter(Adapter):
     def raw(self, model, items):
         model.scale_in = np.ones(model.net.widths[0])
         model.scale_out = 1.0
-        x = np.concatenate([model.inputs(h if self.levels > 1 else h[0], q) for h, q, _ in items])
-        y = np.concatenate([(nxt - h[0]).reshape(-1, 1) for h, _, nxt in items])
-        return x, y
+        return _stack([lambda h=h, q=q: model.inputs(h if self.levels > 1 else h[0], q) for h, q, _ in items],
+                      [lambda h=h, nxt=nxt: (nxt - h[0]).reshape(-1, 1) for h, _, nxt in items])
 
     def fit_scales(self, model, items) -> dict:
         x, y = self.raw(model, items)
@@ -153,7 +169,9 @@ class A2Adapter(Adapter):
 
     def pairs(self, model, items, scales):
         x, y = self.raw(model, items)
-        return x / np.asarray(scales["scale_in"]), y / scales["scale_out"]
+        x /= np.asarray(scales["scale_in"])  # in place: the same values as x / scale_in, one copy fewer
+        y /= scales["scale_out"]
+        return x, y
 
     def counts(self, model) -> dict:
         cols = model.inference_columns(self.cfg.n, self.cfg.region)
@@ -186,7 +204,9 @@ class A1Adapter(Adapter):
 
     def pairs(self, model, items, scales):
         x, y = self.raw(model, items)
-        return x / np.asarray(scales["scale_in"]), y / scales["scale_out"]
+        x /= np.asarray(scales["scale_in"])  # in place: the same values as x / scale_in, one copy fewer
+        y /= scales["scale_out"]
+        return x, y
 
     def counts(self, model) -> dict:
         return model.inference_columns(sensors=len(data.sensors(self.cfg.n, self.cfg.sensor_spacing,
@@ -221,7 +241,9 @@ class A5Adapter(Adapter):
 
     def pairs(self, model, items, scales):
         x, y = self.raw(model, items)
-        return x / np.asarray(scales["scale_in"]), y / scales["scale_out"]
+        x /= np.asarray(scales["scale_in"])  # in place: the same values as x / scale_in, one copy fewer
+        y /= scales["scale_out"]
+        return x, y
 
     def counts(self, model) -> dict:
         return model.inference_columns(self.cfg.n, self.cfg.region)
@@ -350,7 +372,9 @@ class A6Adapter(Adapter):
 
     def pairs(self, model, items, scales):
         x, y = self.raw(model, items)
-        return x / np.asarray(scales["scale_in"]), y / scales["scale_out"]
+        x /= np.asarray(scales["scale_in"])  # in place: the same values as x / scale_in, one copy fewer
+        y /= scales["scale_out"]
+        return x, y
 
     def train(self, model, x, y, xv, yv, lr, batch, epochs, seed, checkpoint=None):
         opt = models.Adam(lr=lr)
@@ -585,9 +609,12 @@ class _Store:
         done = {}
         if jobs > 1 and len(todo) > 1:
             import multiprocessing as mp
+            from concurrent.futures import ProcessPoolExecutor
             _POOL_FN["fn"] = fn
-            with mp.get_context("fork").Pool(min(jobs, len(todo))) as pool:
-                for i, v in zip(todo, pool.imap(_pool_work, todo)):
+            # ProcessPoolExecutor raises BrokenProcessPool when a worker dies (e.g. out of memory), where
+            # multiprocessing.Pool.imap would wait for ever (#71).
+            with ProcessPoolExecutor(min(jobs, len(todo)), mp_context=mp.get_context("fork")) as pool:
+                for i, v in zip(todo, pool.map(_pool_work, todo)):
                     done[i] = self.put(keys[i], v)
                     self.drop_checkpoint(keys[i])
         else:

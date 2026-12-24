@@ -257,3 +257,45 @@ class CheckpointTests(unittest.TestCase):
             a, b = _arrays(m3), _arrays(m1)
             self.assertEqual(len(a), len(b))
             self.assertTrue(len(a) > 0 and all(u.shape == v.shape and (u == v).all() for u, v in zip(a, b)), name)
+
+
+class MemoryTests(unittest.TestCase):
+    """#71: the full runs' memory. Chunked validation, preallocated pairs and a pool that fails instead of hanging."""
+
+    def test_chunked_prediction_is_the_one_piece_forward_within_rounding(self):
+        # Not bit-equal in general: BLAS takes other kernels for other row-block sizes (a 1-row chunk is a
+        # matrix-vector product), which changes the last bits (measured up to 9e-16 here). The validation loss only
+        # chooses a trial (ties within 1e-12, #57) and is reported, so 1e-12 relative is the tolerance. A run is
+        # still deterministic: the chunk size is fixed (PREDICT_ROWS), and a set of at most PREDICT_ROWS rows (every
+        # CI-config run) is one chunk, the same product as before.
+        import numpy as np
+        from stokes import harness, models
+        net = models.MLP([10, 24, 24, 1], 3)
+        x = np.random.default_rng(1).normal(size=(1001, 10))
+        whole = net.forward(x)[0]
+        for rows in (1, 7, 1000, 1001, 5000):
+            np.testing.assert_allclose(harness.predict(net, x, rows), whole, rtol=1e-12, atol=1e-12 * np.abs(whole).max())
+        self.assertTrue(np.array_equal(harness.predict(net, x, 5000), whole))
+        self.assertGreaterEqual(harness.PREDICT_ROWS, 2 * 4 * 16 * 16)  # the CI config's validation set, one chunk
+
+    def test_stacked_pairs_equal_concatenation(self):
+        import numpy as np
+        rng = np.random.default_rng(2)
+        parts = [rng.normal(size=(6, 3)) for _ in range(4)]
+        ys = [rng.normal(size=(6, 1)) for _ in range(4)]
+        x, y = protocol._stack([lambda p=p: p for p in parts], [lambda p=p: p for p in ys])
+        self.assertTrue(np.array_equal(x, np.concatenate(parts)))
+        self.assertTrue(np.array_equal(y, np.concatenate(ys)))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "fork-based jobs; parallel runs are made on Linux")
+    def test_a_dead_worker_raises_instead_of_hanging(self):
+        from concurrent.futures.process import BrokenProcessPool
+
+        def die(i):
+            if i == 1:
+                os._exit(1)
+            return {"i": i}
+
+        store = protocol._Store(None, "A2", "heat", protocol.CONFIGS["ci"])
+        with self.assertRaises(BrokenProcessPool):
+            store.many(["a", "b", "c"], die, jobs=2)
