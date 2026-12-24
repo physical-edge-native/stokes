@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from stokes import data, harness, models
+from stokes import transformer as tr
 
 SAMPLE_SEED = 20261216  # published seed of the fixed training sample (#37)
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,6 +51,8 @@ class Config:
     region: int = 16
     a1_widths: tuple = (32, 64, 128, 256)  # A1's width search (design record)
     a3_chunk: int = 16  # fields per chunk of A3's training step (memory only; the same step)
+    a6_widths: tuple = tr.A6_WIDTHS  # A6's width search (design record, #47)
+    a6_chunk: int = 64  # fields per chunk of A6's validation forward (memory only)
 
 
 CONFIGS = {
@@ -58,7 +61,7 @@ CONFIGS = {
     "ci": Config("ci", n=16, steps=40, train_pool=6, sample_trajectories=3, sample_steps=4, validation=2,
                  validation_steps=4, test=2, starts=(12,), horizons=(1, 4, 16), epochs=2,
                  trials=((1e-3, 16), (1e-2, 16)), seeds=2, sensor_spacing=4, region=8, a1_widths=(4, 8),
-                 a3_chunk=2),
+                 a3_chunk=2, a6_widths=(4, 8), a6_chunk=2),
 }
 
 
@@ -313,6 +316,62 @@ class A3Adapter(Adapter):
                 "chunk_fields": self.cfg.a3_chunk}
 
 
+class A6Adapter(Adapter):
+    """A6 (design record, G2; #47): a transformer over region tokens. A training sample is one field, as for A1 and
+    A3, so a trial's batch size counts fields. Its width is searched as A1's, over A6's own widths."""
+
+    name = "A6"
+    width_rule = "smallest of A6's widths whose chosen trial (seed 0) reaches validation e_num <= epsilon (#47)"
+
+    def __init__(self, kind: str, cfg: Config):
+        self.kind, self.cfg = kind, cfg
+        self.levels = 1 if kind == "heat" else 2
+        self.faces = data.scenario(kind, cfg.n, cfg.steps, cfg.master_seed, "train", 0).faces()
+
+    def widths(self) -> list:
+        return list(self.cfg.a6_widths)
+
+    def make(self, seed: int, width=None):
+        return tr.TokenA6.create(self.cfg.n, self.cfg.region, self.faces, d=width or self.cfg.a6_widths[0],
+                                 levels=self.levels, seed=seed)
+
+    def raw(self, model, items):
+        model.scale_in = np.ones(model.net.n_in)
+        model.scale_out = 1.0
+        x = np.concatenate([model.inputs(h[: self.levels], q) for h, q, _ in items])
+        y = np.concatenate([model.to_tokens(nxt - h[0])[None] for h, _, nxt in items])
+        return x, y
+
+    def fit_scales(self, model, items) -> dict:
+        x, y = self.raw(model, items)
+        return {"scale_in": models.fit_scale(x.reshape(-1, x.shape[-1])).tolist(), "scale_out": float(np.std(y)) or 1.0}
+
+    def pairs(self, model, items, scales):
+        x, y = self.raw(model, items)
+        return x / np.asarray(scales["scale_in"]), y / scales["scale_out"]
+
+    def train(self, model, x, y, xv, yv, lr, batch, epochs, seed):
+        if epochs > harness.EPOCH_LIMIT:
+            raise ValueError("the training limit is fixed at 200 epochs")
+        rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence([seed, 33])))
+        opt = models.Adam(lr=lr)
+        curve, ops = harness.Curve(), 0
+        ch = self.cfg.a6_chunk
+        for epoch in range(1, epochs + 1):
+            order = rng.permutation(len(x))
+            for a in range(0, len(x), batch):
+                idx = order[a:a + batch]
+                tr.train_step(model.net, opt, x[idx], y[idx])
+                ops += tr.train_step_flops(model.net, len(idx))
+            sq = sum(float(np.sum((model.net.forward(xv[b:b + ch])[0] - yv[b:b + ch]) ** 2))
+                     for b in range(0, len(xv), ch))
+            curve.add(epoch, ops, sq / yv.size)
+        return curve
+
+    def counts(self, model) -> dict:
+        return model.inference_columns()
+
+
 class A4Arm:
     """A4 as an arm of the harness. The state is (history newest first, the field before the last step or None).
     Rule (a): one mask per scenario. Rule (b): before each step, the regions whose mean absolute change from the
@@ -437,7 +496,7 @@ class ReferenceAdapter(Adapter):
 
 
 ARMS = {"A1": A1Adapter, "A2": A2Adapter, "A3": A3Adapter, "A4a": A4Adapter, "A4b": A4bAdapter, "A5": A5Adapter,
-        "R": ReferenceAdapter}
+        "A6": A6Adapter, "R": ReferenceAdapter}
 
 
 # ---------- the driver ----------
@@ -540,7 +599,8 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_r
         if len(widths) > 1:
             picked = next((e for e in search if e["reaches_epsilon"]), search[-1])
             record["width_search"] = {
-                "rule": "smallest width whose chosen trial (seed 0) reaches validation e_num <= epsilon (#29, #37)",
+                "rule": getattr(ad, "width_rule", "smallest width whose chosen trial (seed 0) reaches validation "
+                                                          "e_num <= epsilon (#29, #37)"),
                 "reached": bool(picked["reaches_epsilon"]), "width": picked["width"],
                 "note": None if picked["reaches_epsilon"] else "no width reached epsilon; the widest is used and "
                                                                 "this is reported as such"}
