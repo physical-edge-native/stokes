@@ -250,6 +250,18 @@ def epoch_loop(epochs: int, seed: int, objects: dict, epoch_body: Callable, vali
     return curve
 
 
+PREDICT_ROWS = 65536  # rows per chunk of a validation forward (memory only)
+
+
+def predict(net: models.MLP, x: np.ndarray, rows: int = PREDICT_ROWS) -> np.ndarray:
+    """net's output for every row of x, computed in chunks of `rows` rows without keeping the activations, so a
+    validation set of tens of millions of points (A2 at 128²) fits in memory. Equal to `net.forward(x)[0]` (tests)."""
+    out = np.empty((len(x), net.widths[-1]))
+    for a in range(0, len(x), rows):
+        out[a:a + rows] = net.forward(x[a:a + rows])[0]
+    return out
+
+
 def train(net: models.MLP, x: np.ndarray, y: np.ndarray, xv: np.ndarray, yv: np.ndarray, lr: float, batch: int,
           epochs: int, seed: int, on_epoch: Callable | None = None, checkpoint: Checkpoint | None = None) -> Curve:
     """Mean-squared-error training in shuffled minibatches, recording the learning curve. Operations are counted from
@@ -267,7 +279,7 @@ def train(net: models.MLP, x: np.ndarray, y: np.ndarray, xv: np.ndarray, yv: np.
         return ops
 
     def validation():
-        pred, _ = net.forward(xv)
+        pred = predict(net, xv)
         state["epoch"] += 1
         if on_epoch:
             on_epoch(state["epoch"], net)
