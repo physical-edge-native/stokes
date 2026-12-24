@@ -212,6 +212,16 @@ says when this tie-break was used. The validation set is separate from the test 
 record lists every trial's final validation loss. Arms without trainable parameters (classical regions only) skip the
 trial step, and the record says so. Implemented in `stokes/protocol.py` (#58).
 
+**Validation forward in chunks** (#71, a condition set by the coordinator on 2026-12-24, before any full-run record
+exists): every validation figure (the learning curves and the loss that chooses the trial) comes from the network's
+forward run over the validation rows in chunks of a **fixed constant, 65536 rows** (`harness.PREDICT_ROWS`). The size
+does not depend on the number of parallel jobs, the memory or the machine, so the same seed on the same machine gives
+the same record bit for bit. A chunked forward agrees with a one-piece forward only to **1e-12 relative** (measured up
+to 9e-16), not bit for bit, because the linear-algebra library (BLAS) uses other kernels for other row-block sizes.
+That is the tie threshold for choosing a trial, and far below the error differences compared under gal's rule (per-seed
+ranges over five seeds). A validation set of at most 65536 rows (every CI-config run) is one chunk, the same product as
+a one-piece forward. The full runs need this because A2's validation set at 128² has 32.8 million rows.
+
 **Truth from a 2× finer reference** (fixed by the coordinator on 2026-12-17 before any run, issue #45,
 [comment](https://github.com/physical-edge-native/stokes/issues/45#issuecomment-7816982973)). Without it, the classical solver of A4 and A5 would be the same stencil, on the same grid and step,
 that generates the data, so it would be exact given the state and A5's correction would have nothing to learn.
