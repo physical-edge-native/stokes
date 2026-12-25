@@ -717,6 +717,7 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_r
             ad.apply_scales(model, scales)
             x, y = ad.pairs(model, train_items, scales)
             xv, yv = ad.pairs(model, val_items, scales)
+            ad.apply_scales(model, scales)  # pairs() may reset them (raw() builds unscaled inputs); #82
             curve = ad.train(model, x, y, xv, yv, lr, batch, cfg.epochs, seed, checkpoint=store.checkpoint(key))
             return model, curve
 
