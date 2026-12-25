@@ -372,3 +372,20 @@ class ReevaluateTests(unittest.TestCase):
     def test_other_arms_are_refused(self):
         with self.assertRaises(ValueError):
             protocol.reevaluate({"arm": "A4a"}, "unused")
+
+
+class ResumableReevaluateTests(unittest.TestCase):
+    """#86: a re-evaluation stopped after some seeds continues to the same record."""
+
+    def test_stopped_reevaluation_continues(self):
+        from pathlib import Path
+        cfg = protocol.CONFIGS["ci"]
+        with tempfile.TemporaryDirectory() as tmp:
+            record = protocol.run("A2", "heat", cfg, state_dir=tmp)
+            whole = protocol.reevaluate(record, tmp)
+            saved = sorted(p.name for p in Path(tmp).glob("reeval-seed-*.json"))
+            self.assertEqual(len(saved), cfg.seeds)
+            os.remove(Path(tmp) / saved[-1])  # as if stopped before the last seed
+            again = protocol.reevaluate(record, tmp)
+            self.assertEqual(again["seeds"], whole["seeds"])
+            self.assertEqual(again["summary"], whole["summary"])
