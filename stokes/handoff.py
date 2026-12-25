@@ -22,8 +22,8 @@ FORM = ("A2: one dense network [9*levels + 1, w, w, 1] shared by every grid poin
         "output, float64. Inputs at a point: the 3 x 3 neighbourhood of each of the last `levels` fields, newest first, "
         "row by row (row offset -1..1 outer, column offset -1..1 inner), then the source density; divided by scale_in. "
         "Output times scale_out is the change of the field over one step; new = current + change, then Dirichlet faces "
-        "are set back to their value. Halo at the grid edge: zero-gradient and absorbing faces copy the adjacent "
-        "interior value, Dirichlet faces the face value; the four corner points of the halo stay 0 (they enter the 3 x 3 of "
+        "are set back to their value. Halo at the grid edge: zero-gradient and absorbing faces mirror about the "
+        "edge point (the halo takes the value one point in from the edge point, u[-1] = u[1]), Dirichlet faces the face value; the four corner points of the halo stay 0 (they enter the 3 x 3 of "
         "the four corner points of the grid). Faces in order west, east, south, north (west = column 0, "
         "south = row 0).")
 
