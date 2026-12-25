@@ -1,0 +1,41 @@
+"""#73: the files handed to Dyne reproduce stokes's one-step output bit for bit. Written by an AI assistant."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from stokes import handoff, protocol
+
+
+class HandoffTests(unittest.TestCase):
+    def test_the_files_alone_reproduce_the_output_bit_for_bit(self):
+        cfg = protocol.CONFIGS["ci"]
+        for kind in ("heat", "wave"):
+            with tempfile.TemporaryDirectory() as tmp:
+                state, out = Path(tmp) / "state", Path(tmp) / "out"
+                protocol.run("A2", kind, cfg, state_dir=str(state))
+                man = handoff.write(str(state), str(out), step=cfg.starts[0])
+                again, written = handoff.read_and_step(str(out))
+                self.assertTrue(np.array_equal(again, written), kind)
+                self.assertEqual(written.shape, (cfg.n, cfg.n))
+                self.assertEqual(man["levels"], 1 if kind == "heat" else 2)
+                self.assertEqual(set(man["sha256"]), {p.name for p in out.iterdir()} - {"manifest.json"})
+
+    def test_a_changed_file_is_refused(self):
+        cfg = protocol.CONFIGS["ci"]
+        with tempfile.TemporaryDirectory() as tmp:
+            state, out = Path(tmp) / "state", Path(tmp) / "out"
+            protocol.run("A2", "heat", cfg, state_dir=str(state))
+            handoff.write(str(state), str(out))
+            b = bytearray((out / "output.f64").read_bytes())
+            b[0] ^= 1
+            (out / "output.f64").write_bytes(bytes(b))
+            with self.assertRaises(ValueError):
+                handoff.read_and_step(str(out))
+
+
+if __name__ == "__main__":
+    unittest.main()
