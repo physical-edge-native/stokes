@@ -339,3 +339,36 @@ class ScalesTests(unittest.TestCase):
         got = model.step(h[0], q)
         inner = (slice(1, -1), slice(1, -1))  # away from the Dirichlet faces, which step() resets
         self.assertTrue(np.allclose(got[inner], want[inner], rtol=0, atol=1e-12))
+
+
+class ReevaluateTests(unittest.TestCase):
+    """#84: a run made with the fault of #82 and then re-evaluated equals a run made after the fix."""
+
+    def test_reevaluated_record_equals_a_fixed_run(self):
+        import pickle
+        from pathlib import Path
+        cfg = protocol.CONFIGS["ci"]
+        for arm in ("A2", "A6"):
+            with tempfile.TemporaryDirectory() as tmp:
+                fixed = protocol.run(arm, "heat", cfg, state_dir=tmp)
+                broken = json.loads(json.dumps(fixed))
+                for k in range(cfg.seeds):  # the fault: models saved with unit scales, errors from them
+                    f = Path(tmp) / f"model-seed{k}.pkl"
+                    m = pickle.loads(f.read_bytes())
+                    m.scale_in, m.scale_out = m.scale_in * 0 + 1.0, 1.0
+                    f.write_bytes(pickle.dumps(m))
+                    broken["seeds"][k]["errors"] = {h: -1.0 for h in broken["seeds"][k]["errors"]}
+                again = protocol.reevaluate(broken, tmp)
+                for k in range(cfg.seeds):
+                    self.assertEqual(again["seeds"][k]["errors"], fixed["seeds"][k]["errors"], arm)
+                    self.assertEqual(again["seeds"][k]["first_horizon_over_epsilon"],
+                                     fixed["seeds"][k]["first_horizon_over_epsilon"])
+                    self.assertEqual(again["seeds"][k]["curve"], fixed["seeds"][k]["curve"])
+                self.assertEqual(again["summary"], fixed["summary"])
+                self.assertIn("reevaluated", again)
+                m = pickle.loads((Path(tmp) / "model-seed0.pkl").read_bytes())
+                self.assertEqual(m.scale_out, fixed["scales"]["scale_out"])
+
+    def test_other_arms_are_refused(self):
+        with self.assertRaises(ValueError):
+            protocol.reevaluate({"arm": "A4a"}, "unused")
