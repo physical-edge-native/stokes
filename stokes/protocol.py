@@ -803,3 +803,43 @@ def run(arm_name: str, kind: str, cfg: Config, out_path: str | None = None, a1_r
         with open(out_path, "w") as f:
             json.dump(record, f, indent=1)
     return record
+
+
+def reevaluate(record: dict, state_dir: str, jobs: int = 1, reason: str = "") -> dict:
+    """The record with every seed evaluated again from its saved model, after applying the record's fitted scales
+    (#82, #84: models trained before #82 were evaluated and saved with unit scales; their networks are right). The
+    corrected models are saved back. Only the seeds' errors, first horizons over ε and the summary change."""
+    import copy
+    import pickle
+    if record["arm"] not in ("A2", "A5", "A6"):  # A4's per-seed shares (arm_details) would need recomputing too
+        raise ValueError("re-evaluation is implemented for A2, A5 and A6 (no full run of A4a/A4b existed before #82)")
+    ad = ARMS[record["arm"]](record["field"], CONFIGS[record["config"]["name"]])
+    cfg, kind = ad.cfg, record["field"]
+    store = _Store(state_dir, record["arm"], kind, cfg)
+
+    def one(k):
+        with open(Path(state_dir) / f"model-seed{k}.pkl", "rb") as f:
+            model = pickle.load(f)
+        ad.apply_scales(model, record["scales"])
+        errors = _evaluate_all(ad, model, kind, cfg, "test", cfg.test, cfg.horizons)
+        store.save_model(f"model-seed{k}", model)
+        return {"errors": errors,
+                "first_horizon_over_epsilon": harness.first_horizon_over({int(h): v for h, v in errors.items()})}
+
+    seeds = [s["seed"] for s in record["seeds"]]
+    if jobs > 1 and len(seeds) > 1:
+        import multiprocessing as mp
+        from concurrent.futures import ProcessPoolExecutor
+        _POOL_FN["fn"] = one
+        with ProcessPoolExecutor(min(jobs, len(seeds)), mp_context=mp.get_context("fork")) as pool:
+            new = list(pool.map(_pool_work, seeds))
+    else:
+        new = [one(k) for k in seeds]
+    out = copy.deepcopy(record)
+    for s_, n_ in zip(out["seeds"], new):
+        s_.update(n_)
+    out["summary"] = {h: harness.summary([s["errors"][h] for s in out["seeds"]]) for h in out["seeds"][0]["errors"]}
+    out["reevaluated"] = {"stokes_commit": machine()["stokes_commit"],
+                          "reason": reason or "models evaluated with unit scales before #82; re-evaluated with the "
+                                              "record's fitted scales (#84); networks, curves, trials unchanged"}
+    return out
