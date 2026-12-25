@@ -299,3 +299,43 @@ class MemoryTests(unittest.TestCase):
         store = protocol._Store(None, "A2", "heat", protocol.CONFIGS["ci"])
         with self.assertRaises(BrokenProcessPool):
             store.many(["a", "b", "c"], die, jobs=2)
+
+
+class ScalesTests(unittest.TestCase):
+    """#82: the trained model carries the scales fitted on the training sample, not the unit scales raw() sets."""
+
+    def test_saved_models_carry_the_fitted_scales(self):
+        import pickle
+        import numpy as np
+        cfg = protocol.CONFIGS["ci"]
+        for arm in ("A2", "A4a", "A4b", "A5", "A6"):
+            with tempfile.TemporaryDirectory() as tmp:
+                protocol.run(arm, "heat", cfg, state_dir=tmp)
+                from pathlib import Path
+                fitted = {f.name: json.loads(f.read_text()) for f in Path(tmp).glob("scales-*.json")}
+                self.assertTrue(fitted, arm)
+                with open(os.path.join(tmp, "model-seed0.pkl"), "rb") as h:
+                    model = pickle.load(h)
+                match = [v for v in fitted.values()
+                         if np.array_equal(np.asarray(model.scale_in), np.asarray(v["scale_in"]))
+                         and model.scale_out == v["scale_out"]]
+                self.assertTrue(match, arm)
+                self.assertFalse(np.all(np.asarray(model.scale_in) == 1.0) and model.scale_out == 1.0, arm)
+
+    def test_the_a2_step_predicts_the_trained_change(self):
+        import numpy as np
+        from stokes import models
+        cfg = protocol.CONFIGS["ci"]
+        ad = protocol.A2Adapter("heat", cfg)
+        items = protocol.gather(cfg, "heat", "train", protocol.training_sample(cfg, 1)[:2], 1)
+        model = ad.make(0)
+        scales = ad.fit_scales(ad.make(0), items)
+        ad.apply_scales(model, scales)
+        x, y = ad.pairs(model, items, scales)
+        ad.apply_scales(model, scales)
+        h, q, _ = items[0]
+        n = h[0].size
+        want = h[0] + (model.net.forward(x[:n])[0][:, 0] * scales["scale_out"]).reshape(h[0].shape)
+        got = model.step(h[0], q)
+        inner = (slice(1, -1), slice(1, -1))  # away from the Dirichlet faces, which step() resets
+        self.assertTrue(np.allclose(got[inner], want[inner], rtol=0, atol=1e-12))
