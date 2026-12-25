@@ -51,6 +51,19 @@ class CommittedHandoffTests(unittest.TestCase):
         else:  # another BLAS can change the last bits of the products; the tolerance fixed for Dyne's check
             np.testing.assert_allclose(again, written, rtol=1e-12, atol=1e-12 * np.abs(written).max())
 
+    def test_the_form_text_matches_the_zero_gradient_halo(self):
+        # #77: the halo is a mirror about the edge point (u[-1] = u[1]), as the code does, not a copy of the edge point
+        from stokes import models
+        from stokes.stencils import ZERO_GRAD, Face
+        m = models.SwarmA2.create([Face(ZERO_GRAD)] * 4)
+        u = np.arange(20.0).reshape(4, 5)
+        p = m._pad(u)
+        self.assertTrue(np.array_equal(p[1:-1, 0], u[:, 1]))  # west halo = column 1, one in from the edge point
+        self.assertTrue(np.array_equal(p[0, 1:-1], u[1, :]))  # south halo = row 1
+        self.assertIn("mirror about the edge point", handoff.FORM)
+        out = Path(__file__).resolve().parent.parent / "results" / "a2-heat-handoff"
+        self.assertIn("mirror about the edge point", json.loads((out / "manifest.json").read_text())["form"])
+
 
 if __name__ == "__main__":
     unittest.main()
