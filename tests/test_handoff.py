@@ -60,8 +60,10 @@ class CommittedRecordTests(unittest.TestCase):
         self.assertEqual((len(rec["trials"]), len(rec["seeds"])), (8, 5))
         self.assertTrue(rec["status"].startswith("not a result"))
         readme = (out / "README.md").read_text()
-        for commit in ("2fe00a5", "8c8aa6e", "acdd8fd", rec["machine"]["stokes_commit"][:7]):
+        for commit in ("2fe00a5", "8c8aa6e", "acdd8fd", rec["machine"]["stokes_commit"][:7], "f407ec6", "4bf6aac",
+                       rec["reevaluated"]["stokes_commit"][:7]):
             self.assertIn(commit, readme)
+        self.assertIn("fitted scales", rec["reevaluated"]["reason"])
 
 
 if __name__ == "__main__":

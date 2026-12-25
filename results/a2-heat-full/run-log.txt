@@ -406,3 +406,10 @@ checkpoint state/a2-heat/seed-4.ckpt epoch 194
 checkpoint state/a2-heat/seed-4.ckpt epoch 200
 A2 heat (full): 8 trials, 5 seeds, record written to state/a2-heat-full.json
 exit 0 2026-12-25T19:08:23Z
+reevaluate 2026-12-25T19:55:06Z from f407ec6 (branch 84-reevaluate-seeds, PR #85), --jobs 2; models with unit scales kept in state/a2-heat-unit-scale-models
+note 2026-12-25T21:10:46Z: PR #85 merged as b6eac37, tree 299ee01 identical to f407ec6 (the re-evaluation's commit)
+stop 2026-12-25T21:55Z: re-evaluation stopped at the 2 h limit; seeds 0-3 evaluated (models saved with the fitted scales) but their errors were not kept (#86)
+reevaluate 2026-12-25T21:56:43Z from 4bf6aac (branch 86-resumable-reevaluation, PR #87), --jobs 2
+A2 heat: 5 seeds re-evaluated, record written to state/a2-heat-full-reevaluated.json
+exit 0 2026-12-25T23:54:08Z
+note 2026-12-25T23:58:15Z: the re-evaluation process loaded its code at 4bf6aac; the worktree was moved to main 69e7f8b (squash of #87, tree 18942c0 identical to 4bf6aac's) while it ran, so the record's reevaluated.stokes_commit reads 69e7f8b
