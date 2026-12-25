@@ -1,6 +1,7 @@
 """#73: the files handed to Dyne reproduce stokes's one-step output bit for bit. Written by an AI assistant."""
 
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,6 +36,20 @@ class HandoffTests(unittest.TestCase):
             (out / "output.f64").write_bytes(bytes(b))
             with self.assertRaises(ValueError):
                 handoff.read_and_step(str(out))
+
+
+
+class CommittedHandoffTests(unittest.TestCase):
+    def test_the_committed_a2_heat_files_reproduce_their_output(self):
+        out = Path(__file__).resolve().parent.parent / "results" / "a2-heat-handoff"
+        man = json.loads((out / "manifest.json").read_text())
+        self.assertTrue(man["stokes_worktree_clean"])
+        self.assertEqual((man["arm"], man["field"], man["config"], man["seed"]), ("A2", "heat", "full", 0))
+        again, written = handoff.read_and_step(str(out))  # also checks every hash
+        if sys.platform.startswith("linux"):  # written on Linux with one BLAS thread: bit for bit there
+            self.assertTrue(np.array_equal(again, written))
+        else:  # another BLAS can change the last bits of the products; the tolerance fixed for Dyne's check
+            np.testing.assert_allclose(again, written, rtol=1e-12, atol=1e-12 * np.abs(written).max())
 
 
 if __name__ == "__main__":
