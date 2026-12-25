@@ -827,14 +827,8 @@ def reevaluate(record: dict, state_dir: str, jobs: int = 1, reason: str = "") ->
                 "first_horizon_over_epsilon": harness.first_horizon_over({int(h): v for h, v in errors.items()})}
 
     seeds = [s["seed"] for s in record["seeds"]]
-    if jobs > 1 and len(seeds) > 1:
-        import multiprocessing as mp
-        from concurrent.futures import ProcessPoolExecutor
-        _POOL_FN["fn"] = one
-        with ProcessPoolExecutor(min(jobs, len(seeds)), mp_context=mp.get_context("fork")) as pool:
-            new = list(pool.map(_pool_work, seeds))
-    else:
-        new = [one(k) for k in seeds]
+    # saved per seed as it finishes (reeval-seed-{k}.json), so a stopped re-evaluation continues (#86)
+    new = store.many([f"reeval-seed-{k}" for k in seeds], lambda i: one(seeds[i]), jobs)
     out = copy.deepcopy(record)
     for s_, n_ in zip(out["seeds"], new):
         s_.update(n_)
