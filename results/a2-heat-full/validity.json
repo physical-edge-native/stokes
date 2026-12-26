@@ -1,0 +1,217 @@
+{
+ "record": {
+  "arm": "A2",
+  "field": "heat",
+  "config": "full",
+  "stokes_commit": "acdd8fd683b312a7ea4660fab33ce7fbae59a6f1",
+  "reevaluated_commit": "69e7f8bc3dc44648fcf666bb46a7319da6fba544"
+ },
+ "checked_at_commit": "66bcd3e515a6bf7c2afcb22c9e7bfac2f87a7026",
+ "checks": [
+  {
+   "check": "V1",
+   "status": "pass",
+   "evidence": {
+    "grid": 128,
+    "region": 16,
+    "steps": 500,
+    "values_with_different_bits": 0,
+    "max_abs_difference": 0.0
+   }
+  },
+  {
+   "check": "V2",
+   "status": "pass",
+   "evidence": {
+    "grid": 128,
+    "refinements": [
+     1,
+     2,
+     4
+    ],
+    "observed_order_by_step": {
+     "16": 1.994372430765125,
+     "64": 1.9986431540766132,
+     "256": 1.9997106624194336
+    },
+    "range": [
+     1.8,
+     2.2
+    ]
+   }
+  },
+  {
+   "check": "V3",
+   "status": "pass",
+   "evidence": {
+    "operations_largest_region": {
+     "way1_running": 1038592,
+     "way2_shapes": 1038592
+    },
+    "values_received_largest_region": {
+     "way1_enumeration": 68,
+     "way2_neighbours": 68
+    },
+    "record": {
+     "total": 66469888,
+     "central": 0,
+     "largest_edge": 1038592,
+     "largest_edge_values_received": 68,
+     "parameters_per_device": 2029
+    },
+    "mismatches": {},
+    "scope": "operations of the network on the region's points; the input scaling and the update of the field (a few element-wise operations per point) are outside it"
+   }
+  },
+  {
+   "check": "V4",
+   "status": "pass",
+   "evidence": {
+    "region": 16,
+    "seeds": [
+     {
+      "seed": 0,
+      "values_with_different_bits": 0,
+      "max_abs_difference": 0.0,
+      "largest_change": 0.0006106853858180994,
+      "within_tolerance": true
+     },
+     {
+      "seed": 1,
+      "values_with_different_bits": 0,
+      "max_abs_difference": 0.0,
+      "largest_change": 0.0005943557014553846,
+      "within_tolerance": true
+     },
+     {
+      "seed": 2,
+      "values_with_different_bits": 0,
+      "max_abs_difference": 0.0,
+      "largest_change": 0.0007117258878808208,
+      "within_tolerance": true
+     },
+     {
+      "seed": 3,
+      "values_with_different_bits": 0,
+      "max_abs_difference": 0.0,
+      "largest_change": 0.000744520657397163,
+      "within_tolerance": true
+     },
+     {
+      "seed": 4,
+      "values_with_different_bits": 0,
+      "max_abs_difference": 0.0,
+      "largest_change": 0.0006059132460757288,
+      "within_tolerance": true
+     }
+    ],
+    "tolerance_relative_to_largest_change": 1e-12,
+    "reason": "the network's products over a region's rows and over the whole grid's rows may be added in a different order by BLAS (design record, validation forward in chunks)"
+   }
+  },
+  {
+   "check": "V5",
+   "status": "pass",
+   "evidence": {
+    "seeds": [
+     {
+      "seed": 0,
+      "bit_for_bit": true
+     },
+     {
+      "seed": 1,
+      "bit_for_bit": true
+     },
+     {
+      "seed": 2,
+      "bit_for_bit": true
+     },
+     {
+      "seed": 3,
+      "bit_for_bit": true
+     },
+     {
+      "seed": 4,
+      "bit_for_bit": true
+     }
+    ],
+    "training_determinism": "tests/test_protocol.py (resume tests: a stopped and continued training equals an uninterrupted one)"
+   }
+  },
+  {
+   "check": "V6",
+   "status": "pass",
+   "evidence": {
+    "epochs": 200,
+    "trials": 8,
+    "expected_trials": 8,
+    "not_full_length": [],
+    "counted_training_operations": {
+     "seed_0": 37426502400000,
+     "seed_1": 37426502400000,
+     "seed_2": 37426502400000,
+     "seed_3": 37426502400000,
+     "seed_4": 37426502400000
+    }
+   }
+  },
+  {
+   "check": "V7",
+   "status": "not applicable",
+   "evidence": {
+    "reason": "A2 has no classical regions"
+   }
+  },
+  {
+   "check": "V8",
+   "status": "not applicable",
+   "evidence": {
+    "reason": "A2 has no mixed learned and classical regions"
+   }
+  },
+  {
+   "check": "V9",
+   "status": "pass",
+   "evidence": {
+    "dyne_rev": "7c90731bef4b48d770d628150747b7d961483281",
+    "exit_code": 0,
+    "output": [
+     "V9: Dyne at 7c90731bef4b48d770d628150747b7d961483281",
+     "V9 pass heat-dirichlet: 1089 values equal bit for bit",
+     "V9 pass heat-mixed: 1107 values equal bit for bit",
+     "V9 pass heat-insulated: 700 values equal bit for bit",
+     "V9 pass wave-sin-dirichlet (current): 1089 values equal bit for bit",
+     "V9 pass wave-sin-dirichlet (previous): 1089 values equal bit for bit",
+     "V9 pass wave-gauss-absorbing (current): 1813 values equal bit for bit",
+     "V9 pass wave-gauss-absorbing (previous): 1813 values equal bit for bit",
+     "V9 pass wave-gauss-mixed (current): 1350 values equal bit for bit",
+     "V9 pass wave-gauss-mixed (previous): 1350 values equal bit for bit",
+     "V9 pass wave-cos-insulated (current): 625 values equal bit for bit",
+     "V9 pass wave-cos-insulated (previous): 625 values equal bit for bit",
+     "V9 pass heat-sources (Dyne's q): 1353 values equal bit for bit",
+     "V9 info heat-sources: stokes's own q (NumPy exp/sin) differs from Dyne's (libm) in 49676 of 541200 values, largest relative difference 4.2e-16 (reported, not a pass condition)",
+     "V9 pass wave-sources (Dyne's q): 1813 values equal bit for bit",
+     "V9 pass wave-sources (Dyne's q, previous): 1813 values equal bit for bit",
+     "V9 info wave-sources: stokes's own q (NumPy exp/sin) differs from Dyne's (libm) in 78721 of 906500 values, largest relative difference 4.4e-16 (reported, not a pass condition)",
+     "V9: PASS"
+    ]
+   }
+  },
+  {
+   "check": "V10",
+   "status": "not applicable",
+   "evidence": {
+    "reason": "V10 counts arm A6's operations (attention); A2 has none"
+   }
+  },
+  {
+   "check": "V11",
+   "status": "pass",
+   "evidence": {
+    "recorded": "dyne#547 (closes dyne#545) merged at dyne commit bb51bc1d01151ee26586c9a00e6a55301173e34d, CI green on Linux, macOS and Windows: with stokes 80b5c0f's handoff files (fitted scales), Dyne's A2 step is within 1.1e-16 of output.f64 (14,231 of 16,384 points bit-identical) and the split run equals the single run bit for bit (2x2, 4x4, 8x8 regions, both halo schedules, 1 and 20 steps); pinned as Dyne CI step 81. Reported by the coordinating agent on 2026-12-26, not re-run in stokes."
+   }
+  }
+ ],
+ "overall": "pass",
+ "written_by": "stokes, scripts/validity.py (AI assistant, Claude Code)"
+}

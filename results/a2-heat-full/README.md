@@ -5,11 +5,13 @@ configuration of the fixed protocol (design record:
 [docs/design/2026-12-11-first-comparison.md](../../docs/design/2026-12-11-first-comparison.md)): 8 trials on seed 0,
 the trial chosen by the rule of issue #57, then 5 seeds.
 
-**This is not yet a result.** The record's own status says: not a result until the design record's validity conditions
-are checked for this run. No value from it is reported here; that check is a separate issue (#81).
+**Validity checks V1–V11 pass for this run** (issue #81): see `validity.json` and the section below. The record's own
+status field still reads "not a result" because it was written before the checks; the test errors are reported, with
+the other arms, in a separate results issue, not here.
 
 - `record.json`: written by `scripts/run_comparison.py --arm A2 --field heat --config full --state-dir state/a2-heat
   --jobs 2` on 2026-12-25 at 19:08 UTC. Errors are labelled "error against the 2x finer reference (numerical)".
+- `validity.json`: the report of the validity checks, written by `scripts/validity.py` (#81).
 - `run-log.txt`: the run's log: every start, stop and restart, and the checkpoints written in each trial and seed.
 
 ## Correction of the values received (#92)
@@ -59,3 +61,42 @@ The trained models are kept in the run's state directory (not committed); seed 0
 [../a2-heat-handoff/](../a2-heat-handoff/README.md).
 
 Written by an AI assistant (Claude Code).
+
+## Validity checks (#81)
+
+`validity.json` holds the report of the design record's validity checks for this run, written by
+`scripts/validity.py --record results/a2-heat-full/record.json --state-dir state/a2-heat --jobs 2 --v11-evidence ...`.
+Its `checked_at_commit`, 66bcd3e (branch of #81), names the code that ran the checks; V5 took the seeds' errors
+evaluated again by the earlier runs of the same checks at 44352ec and 1243880 (the same check code; 1243880 adds main's
+#92 count fix, and 66bcd3e adds only V10's entry), saved one seed at a time in the state directory. The runs are in
+`run-log.txt`.
+
+| Check | Status | What was checked |
+|---|---|---|
+| V1 | pass | the classical step split into 16 x 16 regions equals the whole-grid step bit for bit, 500 steps on the 128 x 128 grid |
+| V2 | pass | the reference converges at second order (observed order 1.99–2.00 at steps 16, 64 and 256; range 1.8–2.2) |
+| V3 | pass | operations and values received by the largest region, counted two ways, agree (68 values per step after #92) |
+| V4 | pass | each seed's model run on the whole grid equals the same model run region by region bit for bit |
+| V5 | pass | each seed's test errors, evaluated again from its saved model, equal the record bit for bit |
+| V6 | pass | 8 trials of 200 epochs; counted training operations reported per seed |
+| V7, V8 | not applicable | A2 has no classical regions |
+| V9 | pass | stokes's heat stencils equal Dyne's bit for bit (`scripts/v9.py` at the pinned Dyne commit) |
+| V10 | not applicable | it counts arm A6's operations |
+| V11 | pass | Dyne's split run of A2 equals its single-device run bit for bit, with the handoff files of the fitted scales (dyne#547, closing dyne#545, as reported by the coordinator; not re-run in stokes) |
+
+### What the checks do not change: hypotheses H1c and H3a are refuted for A2
+
+H1c and H3a (design record) say the largest edge region receives at most `4·s` values per step (64 for 16 x 16 regions).
+A2's 3 x 3 input makes it receive 68: the 64 border values and the 4 diagonal corner values (#92). The model itself
+fits Dyne's `mlp-core` reduced build (2029 parameters, 10 inputs, 1 output). By the coordinator's decision on #81 the
+hypotheses stay as written and are reported refuted for A2 on the values received, with that reason. The same holds for
+A3 (69 values: the 68 and one value of the small global model), and its record will carry the same correction.
+
+### Finding: the assimilated state drifts from the sensor nudging
+
+Investigating why the test errors stay above the design's `ε` at the longer horizons after the scale fix (#82) found
+no code error. A2's one step from the true field is accurate. The errors grow from the assimilation instead: nudging
+toward the sensor values puts sharp, local changes at the sensor points. The classical step smooths them out; A2,
+trained only on smooth simulated fields, has not seen such fields and does not smooth them the same way, so the state
+it carries drifts away from the truth over the assimilation window. This is a property of the protocol's combination
+of a learned step with nudging, and it is recorded as part of the result, not corrected after seeing it.
