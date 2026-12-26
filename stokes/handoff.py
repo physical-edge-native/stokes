@@ -59,6 +59,9 @@ def write(state_dir: str, out_dir: str, seed: int = 0, split: str = "test", inde
     source = np.zeros_like(hist[0]) if q is None else np.asarray(q, dtype=np.float64)
     result = model.step(hist if model.levels > 1 else hist[0], q)
 
+    # Read the commit and whether the working tree is clean before writing: rewriting committed files changes it (#88).
+    commit, tree = _git("rev-parse", "HEAD"), _git("rev-parse", "HEAD^{tree}")
+    clean = _git("status", "--porcelain", "--untracked-files=no") == ""
     out.mkdir(parents=True, exist_ok=True)
     name = f"a2-{kind}.dynm"
     export.write(str(out / name), model.net, model.scale_in, model.scale_out)
@@ -70,8 +73,7 @@ def write(state_dir: str, out_dir: str, seed: int = 0, split: str = "test", inde
         (out / fname).write_bytes(np.ascontiguousarray(a, dtype="<f8").tobytes())
     manifest = {
         "written_by": "stokes, scripts/handoff_dyne.py (AI assistant, Claude Code)",
-        "stokes_commit": _git("rev-parse", "HEAD"), "stokes_tree": _git("rev-parse", "HEAD^{tree}"),
-        "stokes_worktree_clean": _git("status", "--porcelain", "--untracked-files=no") == "",
+        "stokes_commit": commit, "stokes_tree": tree, "stokes_worktree_clean": clean,
         "arm": "A2", "field": kind, "config": cfg.name, "seed": seed, "widths": list(model.net.widths),
         "parameters": model.net.parameters, "levels": model.levels,
         "faces": [{"kind": f.kind, "value": float(f.value)} for f in model.faces],

@@ -51,6 +51,14 @@ class CommittedHandoffTests(unittest.TestCase):
         else:  # another BLAS can change the last bits of the products; the tolerance fixed for Dyne's check
             np.testing.assert_allclose(again, written, rtol=1e-12, atol=1e-12 * np.abs(written).max())
 
+    def test_the_committed_scales_are_fitted_not_unit(self):
+        # The files of 52dd1e4 carried unit scales (#82); the rewritten files carry the run's fitted scales (#88).
+        out = Path(__file__).resolve().parent.parent / "results" / "a2-heat-handoff"
+        scales = json.loads((out / "a2-heat.dynm.json").read_text())
+        self.assertEqual(len(scales["scale_in"]), 10)
+        self.assertNotEqual(scales["scale_out"], 1.0)
+        self.assertTrue(all(v != 1.0 for v in scales["scale_in"]))
+
     def test_the_form_text_matches_the_zero_gradient_halo(self):
         # #77: the halo is a mirror about the edge point (u[-1] = u[1]), as the code does, not a copy of the edge point
         from stokes import models
