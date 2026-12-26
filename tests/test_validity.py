@@ -67,3 +67,18 @@ class ReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CommittedValidityReportTests(unittest.TestCase):
+    def test_the_committed_a2_heat_report_passes_every_check(self):
+        out = Path(__file__).resolve().parent.parent / "results" / "a2-heat-full"
+        rep = json.loads((out / "validity.json").read_text())
+        rec = json.loads((out / "record.json").read_text())
+        self.assertEqual(rep["record"]["stokes_commit"], rec["machine"]["stokes_commit"])
+        self.assertEqual([e["check"] for e in rep["checks"]], [f"V{k}" for k in range(1, 12)])
+        self.assertEqual(rep["overall"], "pass")
+        st = {e["check"]: e["status"] for e in rep["checks"]}
+        self.assertEqual({k for k, v in st.items() if v == "not applicable"}, {"V7", "V8", "V10"})
+        v3 = next(e for e in rep["checks"] if e["check"] == "V3")["evidence"]
+        self.assertEqual(v3["values_received_largest_region"], {"way1_enumeration": 68, "way2_neighbours": 68})
+        self.assertIn(rep["checked_at_commit"][:7], (out / "README.md").read_text())

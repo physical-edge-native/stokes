@@ -413,3 +413,32 @@ reevaluate 2026-12-25T21:56:43Z from 4bf6aac (branch 86-resumable-reevaluation, 
 A2 heat: 5 seeds re-evaluated, record written to state/a2-heat-full-reevaluated.json
 exit 0 2026-12-25T23:54:08Z
 note 2026-12-25T23:58:15Z: the re-evaluation process loaded its code at 4bf6aac; the worktree was moved to main 69e7f8b (squash of #87, tree 18942c0 identical to 4bf6aac's) while it ran, so the record's reevaluated.stokes_commit reads 69e7f8b
+validity 2026-12-26T01:08:48Z from 44352ec (branch 81-validity-checks), --jobs 2
+stopped at the 2 h limit 2026-12-26T03:08:55Z during V5 (seeds 0-3 saved)
+validity 2026-12-26T03:09:28Z from 1243880 (branch 81-validity-checks, main 9ace394 merged), --jobs 2, V11 evidence from state/v11-evidence.txt
+V1 pass
+V2 pass
+V3 pass
+V4 pass
+V5 pass
+V6 pass
+V7 not applicable
+V8 not applicable
+V9 pass
+V11 pass
+overall pass
+exit 0 2026-12-26T03:51:45Z
+validity 2026-12-26T03:52:53Z from 66bcd3e (adds V10 as not applicable; V5 from saved pieces), --jobs 2
+V1 pass
+V2 pass
+V3 pass
+V4 pass
+V5 pass
+V6 pass
+V7 not applicable
+V8 not applicable
+V9 pass
+V10 not applicable
+V11 pass
+overall pass
+exit 0 2026-12-26T03:53:13Z
