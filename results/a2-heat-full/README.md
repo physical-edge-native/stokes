@@ -12,6 +12,14 @@ are checked for this run. No value from it is reported here; that check is a sep
   --jobs 2` on 2026-12-25 at 19:08 UTC. Errors are labelled "error against the 2x finer reference (numerical)".
 - `run-log.txt`: the run's log: every start, stop and restart, and the checkpoints written in each trial and seed.
 
+## Correction of the values received (#92)
+
+The record's `counts.largest_edge_values_received` was 64 and is now 68. A2's input at a point is its 3 x 3
+neighbourhood, so the largest region also receives the corner point of each of its four diagonal neighbours:
+4 x 16 border values + 4 corner values (544 bytes at 8 bytes per value, not 512). The run counted the borders only.
+Validity check V3 (#81) found it by counting the values two ways. The counts do not depend on training; nothing else
+in the record changed. The record's `counts_corrected` entry says the same.
+
 ## Commits the run used
 
 The run was stopped at the 2-hour limit of a background command (and once by a container restart) and continued each

@@ -85,6 +85,8 @@ class CommittedRecordTests(unittest.TestCase):
                        rec["reevaluated"]["stokes_commit"][:7]):
             self.assertIn(commit, readme)
         self.assertIn("fitted scales", rec["reevaluated"]["reason"])
+        self.assertEqual(rec["counts"]["largest_edge_values_received"], 68)  # with the 4 diagonal points (#92)
+        self.assertEqual(rec["counts_corrected"]["was"], 64)
 
 
 if __name__ == "__main__":

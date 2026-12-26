@@ -87,5 +87,45 @@ class LayoutCounts(unittest.TestCase):
             c.Layout(30, 16)
 
 
+def _read_from_others(n, s, footprint):
+    """The most values any region reads from other regions in one step, by listing every point that the model
+    reads at each of the region's points (offsets in `footprint`) and keeping those another region owns (#92)."""
+    best = 0
+    for bj in range(n // s):
+        for bi in range(n // s):
+            seen = set()
+            for j in range(bj * s, bj * s + s):
+                for i in range(bi * s, bi * s + s):
+                    for dj, di in footprint:
+                        jj, ii = j + dj, i + di
+                        if 0 <= jj < n and 0 <= ii < n and (jj // s, ii // s) != (bj, bi):
+                            seen.add((jj, ii))
+            best = max(best, len(seen))
+    return best
+
+
+NEIGHBOURHOOD_3X3 = [(dj, di) for dj in (-1, 0, 1) for di in (-1, 0, 1)]
+STENCIL_5 = [(0, 0), (0, -1), (0, 1), (-1, 0), (1, 0)]
+
+
+class ValuesReadTests(unittest.TestCase):
+    def test_counts_equal_the_points_each_model_reads(self):
+        from stokes import models
+        from stokes.stencils import ZERO_GRAD, Face
+
+        n, s = 32, 8
+        faces = [Face(ZERO_GRAD)] * 4
+        a2 = models.SwarmA2.create(faces, width=4)
+        self.assertEqual(a2.inference_columns(n, s)["largest_edge_values_received"],
+                         _read_from_others(n, s, NEIGHBOURHOOD_3X3))
+        a4_all_classical = models.SwarmA4(a2, "heat", 0.1, 0.002, s, np.ones((n // s, n // s), dtype=bool))
+        self.assertEqual(a4_all_classical.inference_columns()["largest_edge_values_received"],
+                         _read_from_others(n, s, STENCIL_5))
+        a4_mixed = models.SwarmA4(a2, "heat", 0.1, 0.002, s, np.eye(n // s, dtype=bool))
+        self.assertEqual(a4_mixed.inference_columns()["largest_edge_values_received"],
+                         _read_from_others(n, s, NEIGHBOURHOOD_3X3))
+        self.assertEqual(_read_from_others(128, 16, NEIGHBOURHOOD_3X3), 68)
+
+
 if __name__ == "__main__":
     unittest.main()
