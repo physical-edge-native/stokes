@@ -65,5 +65,19 @@ class CommittedHandoffTests(unittest.TestCase):
         self.assertIn("mirror about the edge point", json.loads((out / "manifest.json").read_text())["form"])
 
 
+class CommittedRecordTests(unittest.TestCase):
+    def test_the_full_a2_heat_record_and_its_commits(self):
+        out = Path(__file__).resolve().parent.parent / "results" / "a2-heat-full"
+        rec = json.loads((out / "record.json").read_text())
+        self.assertEqual((rec["arm"], rec["field"], rec["config"]["name"]), ("A2", "heat", "full"))
+        self.assertEqual((len(rec["trials"]), len(rec["seeds"])), (8, 5))
+        self.assertTrue(rec["status"].startswith("not a result"))
+        readme = (out / "README.md").read_text()
+        for commit in ("2fe00a5", "8c8aa6e", "acdd8fd", rec["machine"]["stokes_commit"][:7], "f407ec6", "4bf6aac",
+                       rec["reevaluated"]["stokes_commit"][:7]):
+            self.assertIn(commit, readme)
+        self.assertIn("fitted scales", rec["reevaluated"]["reason"])
+
+
 if __name__ == "__main__":
     unittest.main()
