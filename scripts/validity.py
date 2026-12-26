@@ -69,6 +69,7 @@ def report(record: dict, state_dir: str, jobs: int = 1, skip_v5: bool = False, s
     entries.append(validity.v6_training_budget(record))
     entries.append(validity.not_applicable("V7", "A2 has no classical regions"))
     entries.append(validity.not_applicable("V8", "A2 has no mixed learned and classical regions"))
+    entries.append(validity.not_applicable("V10", "V10 counts arm A6's operations (attention); A2 has none"))
     if skip_v9:
         entries.append({"check": "V9", "status": "pending", "evidence": {"reason": "not run (--skip-v9)"}})
     else:
@@ -77,6 +78,7 @@ def report(record: dict, state_dir: str, jobs: int = 1, skip_v5: bool = False, s
         entries.append({"check": "V9", "status": "pass" if p.returncode == 0 else "fail",
                         "evidence": {"dyne_rev": (ROOT / "tools" / "DYNE_REV").read_text().strip(),
                                      "exit_code": p.returncode, "output": lines}})
+    entries.sort(key=lambda e: int(e["check"][1:]))
     if v11_evidence:
         entries.append({"check": "V11", "status": "pass", "evidence": {"recorded": v11_evidence}})
     else:

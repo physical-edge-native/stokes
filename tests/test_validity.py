@@ -56,11 +56,12 @@ class ReportTests(unittest.TestCase):
             rec = protocol.run("A2", "heat", cfg, state_dir=d)
             rep = _script().report(json.loads(json.dumps(rec)), d, skip_v9=True)
         st = {e["check"]: e["status"] for e in rep["checks"]}
-        self.assertEqual(sorted(st), sorted(f"V{k}" for k in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11)))
+        self.assertEqual(sorted(st), sorted(f"V{k}" for k in range(1, 12)))
+        self.assertEqual([e["check"] for e in rep["checks"]], [f"V{k}" for k in range(1, 12)])
         for k in ("V1", "V4", "V5", "V6"):
             self.assertEqual(st[k], "pass", k)
-        self.assertEqual((st["V7"], st["V8"], st["V9"], st["V11"]), ("not applicable", "not applicable",
-                                                                     "pending", "pending"))
+        self.assertEqual((st["V7"], st["V8"], st["V10"], st["V9"], st["V11"]),
+                         ("not applicable", "not applicable", "not applicable", "pending", "pending"))
         self.assertNotEqual(rep["overall"], "pass")
 
 
