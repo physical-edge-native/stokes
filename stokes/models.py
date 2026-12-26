@@ -222,7 +222,7 @@ class SwarmA2:
         """Measure C for one prediction step on an n x n grid cut into regions of side s, in gal's three columns
         (total / central / largest edge region), with the values the largest region receives (measure D)."""
         per_point = dense_flops(self.net.widths, 1)
-        layout = Layout(n, s, 1)
+        layout = Layout(n, s, 1, corners=True)  # the 3 x 3 neighbourhood holds the diagonal points (#92)
         return {"total": n * n * per_point, "central": 0, "largest_edge": s * s * per_point,
                 # with two levels, the previous level's border was received in the step before and is kept,
                 # so a region still receives one border of the current field per step
@@ -394,11 +394,11 @@ class SwarmA3:
 
     def inference_columns(self) -> dict:
         """Measure C in gal's three columns and measure D per step: each region receives its neighbours' borders
-        (4·s values at most) and one correction, and sends one mean per time level; the central computer receives
+        (4·s values and 4 corner points at most, #92) and one correction, and sends one mean per time level; the central computer receives
         levels·R values and sends R."""
         local_pp = dense_flops(self.local.widths, 1)
         central = dense_flops(self.glob.widths, 1)
-        layout = Layout(self.n, self.s, 1)
+        layout = Layout(self.n, self.s, 1, corners=True)  # A2's 3 x 3 neighbourhood (#92)
         return {"total": self.n * self.n * local_pp + central, "central": central,
                 "largest_edge": self.s * self.s * local_pp,
                 "largest_edge_values_received": layout.largest_region_values() + 1,
@@ -587,7 +587,10 @@ class SwarmA4:
         largest = pts * (per_learned if learned_regions else per_classical)
         return {"total": pts * (classical_regions * per_classical + learned_regions * per_learned), "central": 0,
                 "largest_edge": largest, "classical_share": classical_regions / (p * p),
-                "largest_edge_values_received": Layout(n, self.s, 1).largest_region_values()}
+                # a learned region reads A2's 3 x 3 neighbourhood, diagonal points included; the classical
+                # 5-point stencil does not (#92)
+                "largest_edge_values_received": Layout(n, self.s, 1, corners=bool(learned_regions)
+                                                       ).largest_region_values()}
 
 
 @dataclass
@@ -656,5 +659,5 @@ class ClassicalA5:
         (one per point in every arm) are not counted."""
         per_point = (HEAT_POINT_FLOPS if self.kind == "heat" else WAVE_POINT_FLOPS) + dense_flops(self.net.widths, 1) + 1
         return {"total": n * n * per_point, "central": 0, "largest_edge": s * s * per_point,
-                "largest_edge_values_received": Layout(n, s, 1).largest_region_values(),
+                "largest_edge_values_received": Layout(n, s, 1, corners=True).largest_region_values(),  # 3 x 3 (#92)
                 "parameters_per_device": self.net.parameters}

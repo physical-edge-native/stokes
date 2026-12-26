@@ -73,6 +73,18 @@ class CommittedHandoffTests(unittest.TestCase):
         self.assertIn("mirror about the edge point", json.loads((out / "manifest.json").read_text())["form"])
 
 
+class CommittedA1RecordTests(unittest.TestCase):
+    def test_the_full_a1_heat_record_and_its_commits(self):
+        out = Path(__file__).resolve().parent.parent / "results" / "a1-heat-full"
+        rec = json.loads((out / "record.json").read_text())
+        self.assertEqual((rec["arm"], rec["field"], rec["config"]["name"]), ("A1", "heat", "full"))
+        self.assertEqual((len(rec["trials"]), len(rec["seeds"])), (32, 5))
+        self.assertTrue(rec["status"].startswith("not a result"))
+        readme = (out / "README.md").read_text()
+        for commit in ("52dd1e4", "b6eac37", "69e7f8b", rec["machine"]["stokes_commit"][:7]):
+            self.assertIn(commit, readme)
+
+
 class CommittedRecordTests(unittest.TestCase):
     def test_the_full_a2_heat_record_and_its_commits(self):
         out = Path(__file__).resolve().parent.parent / "results" / "a2-heat-full"
@@ -85,6 +97,8 @@ class CommittedRecordTests(unittest.TestCase):
                        rec["reevaluated"]["stokes_commit"][:7]):
             self.assertIn(commit, readme)
         self.assertIn("fitted scales", rec["reevaluated"]["reason"])
+        self.assertEqual(rec["counts"]["largest_edge_values_received"], 68)  # with the 4 diagonal points (#92)
+        self.assertEqual(rec["counts_corrected"]["was"], 64)
 
 
 if __name__ == "__main__":

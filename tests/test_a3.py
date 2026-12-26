@@ -90,7 +90,7 @@ class A3Tests(unittest.TestCase):
         cols = a3.inference_columns()
         self.assertEqual(cols["central"], c.dense_flops(a3.glob.widths))
         self.assertEqual(cols["largest_edge"], 256 * c.dense_flops(a3.local.widths))
-        self.assertEqual(cols["largest_edge_values_received"], 65)
+        self.assertEqual(cols["largest_edge_values_received"], 4 * 16 + 4 + 1)  # sides, corners, correction (#92)
         self.assertEqual(cols["values_to_central"], 64)
         self.assertEqual(cols["values_from_central"], 64)
 
