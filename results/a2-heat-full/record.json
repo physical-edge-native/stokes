@@ -17305,7 +17305,7 @@
   "total": 66469888,
   "central": 0,
   "largest_edge": 1038592,
-  "largest_edge_values_received": 64,
+  "largest_edge_values_received": 68,
   "parameters_per_device": 2029
  },
  "state_dir_models": [
@@ -17319,5 +17319,11 @@
  "reevaluated": {
   "stokes_commit": "69e7f8bc3dc44648fcf666bb46a7319da6fba544",
   "reason": "models evaluated with unit scales before #82; re-evaluated with the record's fitted scales (#84); networks, curves, trials unchanged"
+ },
+ "counts_corrected": {
+  "issue": 92,
+  "field": "largest_edge_values_received",
+  "was": 64,
+  "reason": "A2 reads a 3 x 3 neighbourhood, so a region also receives the corner point of each diagonal neighbour (4 x 16 + 4 = 68 values); the run counted the four borders only. Found by validity check V3 (#81). Counts do not depend on training; nothing else in the record changes."
  }
 }

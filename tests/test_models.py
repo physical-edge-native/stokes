@@ -78,7 +78,7 @@ class SwarmA2Tests(unittest.TestCase):
         self.assertEqual(cols["central"], 0)
         self.assertEqual(cols["total"], 128 * 128 * per_point)
         self.assertEqual(cols["largest_edge"], 16 * 16 * per_point)
-        self.assertEqual(cols["largest_edge_values_received"], 64)  # 4·s, hypothesis H1c's limit
+        self.assertEqual(cols["largest_edge_values_received"], 4 * 16 + 4)  # sides and the 4 diagonal points (#92)
         self.assertLessEqual(cols["parameters_per_device"], 2048)
 
     def test_fixed_faces_are_kept(self):
@@ -140,4 +140,4 @@ class SwarmA2WaveTests(unittest.TestCase):
         a2 = models.SwarmA2.create(s.faces(), seed=1, width=6, levels=2)
         err = harness.evaluate(harness.HistoryArm(a2, 2), s, fields, pos, starts=[20], horizons=(1, 4))
         self.assertEqual(sorted(err), [1, 4])
-        self.assertEqual(a2.inference_columns(128, 16)["largest_edge_values_received"], 64)
+        self.assertEqual(a2.inference_columns(128, 16)["largest_edge_values_received"], 68)
