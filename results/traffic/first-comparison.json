@@ -1,0 +1,513 @@
+{
+ "config": "full",
+ "grid": 128,
+ "region": 16,
+ "sensor_spacing": 8,
+ "sensors": 256,
+ "fields": {
+  "heat": [
+   {
+    "arm": "A1",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": null,
+    "divided_note": "not split over regions: runs on one device"
+   },
+   {
+    "arm": "A2",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": {
+     "raw_sensor": {
+      "values": 0,
+      "bytes": 0
+     },
+     "interface": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "summary": {
+      "values": 0,
+      "bytes": 0
+     },
+     "total": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "largest_region_receives": {
+      "values": 68,
+      "bytes": 544
+     }
+    },
+    "divided_note": "no global model: no summary"
+   },
+   {
+    "arm": "A3",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": {
+     "raw_sensor": {
+      "values": 0,
+      "bytes": 0
+     },
+     "interface": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "summary": {
+      "values": 128,
+      "bytes": 1024
+     },
+     "total": {
+      "values": 3908,
+      "bytes": 31264
+     },
+     "largest_region_receives": {
+      "values": 69,
+      "bytes": 552
+     }
+    },
+    "divided_note": "summary: one region mean per time level to the global model and one correction back, per region"
+   },
+   {
+    "arm": "A4",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": {
+     "raw_sensor": {
+      "values": 0,
+      "bytes": 0
+     },
+     "interface": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "summary": {
+      "values": 0,
+      "bytes": 0
+     },
+     "total": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "largest_region_receives": {
+      "values": 68,
+      "bytes": 544
+     }
+    },
+    "divided_note": "no global model: no summary; interface counted as if every region were learned (an upper bound: a classical region needs only its 4 side borders)"
+   },
+   {
+    "arm": "A4g",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": {
+     "raw_sensor": {
+      "values": 0,
+      "bytes": 0
+     },
+     "interface": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "summary": {
+      "values": 128,
+      "bytes": 1024
+     },
+     "total": {
+      "values": 3908,
+      "bytes": 31264
+     },
+     "largest_region_receives": {
+      "values": 69,
+      "bytes": 552
+     }
+    },
+    "divided_note": "summary: one region mean per time level to the global model and one correction back, per region; interface counted as if every region were learned (an upper bound: a classical region needs only its 4 side borders)"
+   },
+   {
+    "arm": "A5",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": {
+     "raw_sensor": {
+      "values": 0,
+      "bytes": 0
+     },
+     "interface": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "summary": {
+      "values": 0,
+      "bytes": 0
+     },
+     "total": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "largest_region_receives": {
+      "values": 68,
+      "bytes": 544
+     }
+    },
+    "divided_note": "no global model: no summary"
+   },
+   {
+    "arm": "A6",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": null,
+    "divided_note": "not split over regions: runs on one device"
+   },
+   {
+    "arm": "R",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": null,
+    "divided_note": "not split over regions: runs on one device"
+   }
+  ],
+  "waves": [
+   {
+    "arm": "A1",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": null,
+    "divided_note": "not split over regions: runs on one device"
+   },
+   {
+    "arm": "A2",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": {
+     "raw_sensor": {
+      "values": 0,
+      "bytes": 0
+     },
+     "interface": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "summary": {
+      "values": 0,
+      "bytes": 0
+     },
+     "total": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "largest_region_receives": {
+      "values": 68,
+      "bytes": 544
+     }
+    },
+    "divided_note": "no global model: no summary"
+   },
+   {
+    "arm": "A3",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": {
+     "raw_sensor": {
+      "values": 0,
+      "bytes": 0
+     },
+     "interface": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "summary": {
+      "values": 192,
+      "bytes": 1536
+     },
+     "total": {
+      "values": 3972,
+      "bytes": 31776
+     },
+     "largest_region_receives": {
+      "values": 69,
+      "bytes": 552
+     }
+    },
+    "divided_note": "summary: one region mean per time level to the global model and one correction back, per region"
+   },
+   {
+    "arm": "A4",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": {
+     "raw_sensor": {
+      "values": 0,
+      "bytes": 0
+     },
+     "interface": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "summary": {
+      "values": 0,
+      "bytes": 0
+     },
+     "total": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "largest_region_receives": {
+      "values": 68,
+      "bytes": 544
+     }
+    },
+    "divided_note": "no global model: no summary; interface counted as if every region were learned (an upper bound: a classical region needs only its 4 side borders)"
+   },
+   {
+    "arm": "A4g",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": {
+     "raw_sensor": {
+      "values": 0,
+      "bytes": 0
+     },
+     "interface": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "summary": {
+      "values": 192,
+      "bytes": 1536
+     },
+     "total": {
+      "values": 3972,
+      "bytes": 31776
+     },
+     "largest_region_receives": {
+      "values": 69,
+      "bytes": 552
+     }
+    },
+    "divided_note": "summary: one region mean per time level to the global model and one correction back, per region; interface counted as if every region were learned (an upper bound: a classical region needs only its 4 side borders)"
+   },
+   {
+    "arm": "A5",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": {
+     "raw_sensor": {
+      "values": 0,
+      "bytes": 0
+     },
+     "interface": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "summary": {
+      "values": 0,
+      "bytes": 0
+     },
+     "total": {
+      "values": 3780,
+      "bytes": 30240
+     },
+     "largest_region_receives": {
+      "values": 68,
+      "bytes": 544
+     }
+    },
+    "divided_note": "no global model: no summary"
+   },
+   {
+    "arm": "A6",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": null,
+    "divided_note": "not split over regions: runs on one device"
+   },
+   {
+    "arm": "R",
+    "number_format": "IEEE 754 binary64 (8 bytes per value)",
+    "per": "prediction step",
+    "gathered_on_one_device": {
+     "sensor_readings": {
+      "values": 256,
+      "bytes": 2048
+     },
+     "total": {
+      "values": 256,
+      "bytes": 2048
+     }
+    },
+    "gathered_note": "computed, never sent: the same model and processing on one device that receives every sensor reading each step",
+    "divided": null,
+    "divided_note": "not split over regions: runs on one device"
+   }
+  ]
+ },
+ "kind": "counted (computed from the layout)",
+ "written_by": "stokes, scripts/traffic.py (AI assistant, Claude Code)"
+}
