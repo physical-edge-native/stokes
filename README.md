@@ -3,7 +3,7 @@
 For predicting a physical field from sensors spread in a space, what does each model architecture gain and
 lose? Part of the [Physical-Edge Native Architecture](https://physical-edge-native.github.io/) project (PENA).
 
-**Status: just started: research and design until February 2027.**
+**Status: early; a first comparison is being built and run in simulation, on a CPU only: reference heat and wave solvers checked bit for bit against Dyne's, seeded data with given sources, and counters for operations and bytes exchanged. No results yet.**
 
 ## The question
 
