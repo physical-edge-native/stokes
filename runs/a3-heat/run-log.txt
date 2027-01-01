@@ -45,3 +45,15 @@ checkpoint state/a3-heat/trial-wNone-1.ckpt epoch 131
 checkpoint state/a3-heat/trial-wNone-0.ckpt epoch 126
 checkpoint state/a3-heat/trial-wNone-1.ckpt epoch 136
 checkpoint state/a3-heat/trial-wNone-0.ckpt epoch 131
+checkpoint state/a3-heat/trial-wNone-1.ckpt epoch 141
+checkpoint state/a3-heat/trial-wNone-0.ckpt epoch 136
+checkpoint state/a3-heat/trial-wNone-1.ckpt epoch 146
+checkpoint state/a3-heat/trial-wNone-0.ckpt epoch 141
+checkpoint state/a3-heat/trial-wNone-1.ckpt epoch 151
+checkpoint state/a3-heat/trial-wNone-0.ckpt epoch 146
+checkpoint state/a3-heat/trial-wNone-1.ckpt epoch 156
+checkpoint state/a3-heat/trial-wNone-0.ckpt epoch 151
+checkpoint state/a3-heat/trial-wNone-1.ckpt epoch 161
+checkpoint state/a3-heat/trial-wNone-0.ckpt epoch 156
+checkpoint state/a3-heat/trial-wNone-1.ckpt epoch 166
+checkpoint state/a3-heat/trial-wNone-0.ckpt epoch 161
