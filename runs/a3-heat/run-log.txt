@@ -214,3 +214,16 @@ checkpoint state/a3-heat/trial-wNone-5.ckpt epoch 140
 checkpoint state/a3-heat/trial-wNone-4.ckpt epoch 145
 checkpoint state/a3-heat/trial-wNone-5.ckpt epoch 145
 checkpoint state/a3-heat/trial-wNone-4.ckpt epoch 150
+restart 2027-01-01T21:22:51Z from c190458 (background time limit reached; resuming from checkpoints)
+checkpoint state/a3-heat/trial-wNone-4.ckpt epoch 155
+checkpoint state/a3-heat/trial-wNone-5.ckpt epoch 150
+checkpoint state/a3-heat/trial-wNone-4.ckpt epoch 160
+checkpoint state/a3-heat/trial-wNone-5.ckpt epoch 155
+checkpoint state/a3-heat/trial-wNone-5.ckpt epoch 160
+checkpoint state/a3-heat/trial-wNone-4.ckpt epoch 165
+checkpoint state/a3-heat/trial-wNone-5.ckpt epoch 165
+checkpoint state/a3-heat/trial-wNone-4.ckpt epoch 170
+checkpoint state/a3-heat/trial-wNone-4.ckpt epoch 175
+checkpoint state/a3-heat/trial-wNone-5.ckpt epoch 170
+checkpoint state/a3-heat/trial-wNone-4.ckpt epoch 180
+checkpoint state/a3-heat/trial-wNone-5.ckpt epoch 175
