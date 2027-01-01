@@ -1,0 +1,80 @@
+{
+ "arm": "A3",
+ "field": "heat",
+ "config": {
+  "name": "full",
+  "n": 128,
+  "steps": 2000,
+  "train_pool": 1000,
+  "sample_trajectories": 50,
+  "sample_steps": 20,
+  "validation": 100,
+  "validation_steps": 20,
+  "test": 100,
+  "starts": [
+   500,
+   1000,
+   1500
+  ],
+  "horizons": [
+   1,
+   4,
+   16,
+   64,
+   256
+  ],
+  "epochs": 200,
+  "trials": [
+   [
+    0.001,
+    256
+   ],
+   [
+    0.001,
+    1024
+   ],
+   [
+    0.003,
+    256
+   ],
+   [
+    0.003,
+    1024
+   ],
+   [
+    0.01,
+    256
+   ],
+   [
+    0.01,
+    1024
+   ],
+   [
+    0.03,
+    256
+   ],
+   [
+    0.03,
+    1024
+   ]
+  ],
+  "seeds": 5,
+  "sensor_spacing": 8,
+  "master_seed": 2026,
+  "region": 16,
+  "a1_widths": [
+   32,
+   64,
+   128,
+   256
+  ],
+  "a3_chunk": 16,
+  "a6_widths": [
+   16,
+   32,
+   64,
+   128
+  ],
+  "a6_chunk": 64
+ }
+}
