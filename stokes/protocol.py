@@ -401,7 +401,7 @@ class A6Adapter(Adapter):
 
 
 class A4Arm:
-    """A4 as an arm of the harness. The state is (history newest first, the field before the last step or None).
+    """A4 (and A4g, with A3's swarm as `a2`) as an arm of the harness. The state is (history newest first, the field before the last step or None).
     Rule (a): one mask per scenario. Rule (b): before each step, the regions whose mean absolute change from the
     field before the last step to the current field (after nudging) is below the stored threshold are solved
     classically; at the first step there is no last step, so every region is learned. The arm counts the regions and
@@ -445,23 +445,21 @@ class A4Arm:
         return (tuple(h.copy() for h in hist), None if prev is None else prev.copy())
 
 
-class A4Adapter(A2Adapter):
-    """A4 (design record, section 3; measure 4): A2's swarm, trained exactly as A2 (the same sample, trials and
-    seeds), with the regions chosen by rule (a) or rule (b) solved by Dyne's stencil and no correction. Only the
-    evaluation differs from A2. Rule (b)'s threshold comes from the fixed training sample's trajectories (every
-    step of each), is computed once and stored with the run."""
+class _ClassicalRegions:
+    """What A4 and A4g share: the regions chosen by rule (a) or rule (b) are solved by Dyne's stencil with no
+    correction; the rest are the base arm's (A2 for A4, A3 for A4g). Rule (b)'s threshold comes from the fixed
+    training sample's trajectories (every step of each), is computed once and stored with the run."""
 
     rule = "a"
 
-    def __init__(self, kind: str, cfg: Config):
-        super().__init__(kind, cfg)
-        self.name = "A4" + self.rule
+    def _init_rules(self, prefix: str):
+        self.name = prefix + self.rule
         self.threshold = None
-        self.shares = []  # per evaluated scenario: (split, index, region share, region-step share)
+        self.shares = []  # per evaluated scenario: the arm, which counts its region-steps
         if self.rule == "b":
-            trajs = sorted({i for i, _ in training_sample(cfg, self.levels)})
-            fields = [list(data.trajectory(data.scenario(kind, cfg.n, cfg.steps, cfg.master_seed, "train", i)))
-                      for i in trajs]
+            trajs = sorted({i for i, _ in training_sample(self.cfg, self.levels)})
+            fields = [list(data.trajectory(data.scenario(self.kind, self.cfg.n, self.cfg.steps, self.cfg.master_seed,
+                                                         "train", i))) for i in trajs]
             self.threshold = models.rule_b_threshold(fields)
 
     def arm(self, model, scenario=None):
@@ -473,7 +471,7 @@ class A4Adapter(A2Adapter):
         done = [a for a in self.shares if a.region_steps]
         return float(np.mean([a.classical_region_steps / a.region_steps for a in done])) if done else 0.0
 
-    def extra(self) -> dict:
+    def rule_details(self) -> dict:
         per = [{"region_steps": a.region_steps, "classical_region_steps": a.classical_region_steps,
                 "share": a.classical_region_steps / a.region_steps if a.region_steps else 0.0} for a in self.shares]
         return {"rule": self.rule,
@@ -484,6 +482,19 @@ class A4Adapter(A2Adapter):
                 else None, "per_scenario_classical_share": per,
                 "note": "shares of the last evaluation (the last seed on the test set); classical regions count "
                         "inference only"}
+
+
+class A4Adapter(_ClassicalRegions, A2Adapter):
+    """A4 (design record, section 3; measure 4): A2's swarm, trained exactly as A2 (the same sample, trials and
+    seeds), with the regions chosen by rule (a) or rule (b) solved by Dyne's stencil and no correction. Only the
+    evaluation differs from A2; `derive` evaluates A2's saved models instead of training them again (#100)."""
+
+    def __init__(self, kind: str, cfg: Config):
+        super().__init__(kind, cfg)
+        self._init_rules("A4")
+
+    def extra(self) -> dict:
+        return self.rule_details()
 
     def counts(self, model) -> dict:
         n, s = self.cfg.n, self.cfg.region
@@ -498,6 +509,36 @@ class A4Adapter(A2Adapter):
 
 
 class A4bAdapter(A4Adapter):
+    rule = "b"
+
+
+class A4gAdapter(_ClassicalRegions, A3Adapter):
+    """A4g (design record, section 1a; #96, #100): A3's trained swarm and global model, unchanged, with the regions
+    chosen by A4's rule (a) or (b) solved by Dyne's stencil. A classical region takes no correction but still sends
+    its region means to the global model (the global model sees the whole field, as in A3). Nothing is retrained:
+    the arm is evaluated from A3's saved models with `derive`. Through `run` it would train exactly as A3."""
+
+    def __init__(self, kind: str, cfg: Config):
+        super().__init__(kind, cfg)
+        self._init_rules("A4g")
+
+    def extra(self) -> dict:
+        return {**A3Adapter.extra(self), **self.rule_details()}
+
+    def counts(self, model) -> dict:
+        n, s = self.cfg.n, self.cfg.region
+        per_classical = models.HEAT_POINT_FLOPS if self.kind == "heat" else models.WAVE_POINT_FLOPS
+        per_learned = models.dense_flops(model.local.widths, 1)
+        central = models.dense_flops(model.glob.widths, 1)
+        share = self.classical_share()
+        return {"total": n * n * (share * per_classical + (1 - share) * per_learned) + central, "central": central,
+                "largest_edge": s * s * per_learned, "classical_share": share,
+                "parameters": self.parameters(model),
+                "note": "total at the measured mean share of region-steps solved classically, plus the global "
+                        "model once per step; the largest edge region is a learned one"}
+
+
+class A4gbAdapter(A4gAdapter):
     rule = "b"
 
 
@@ -523,7 +564,8 @@ class ReferenceAdapter(Adapter):
         return {"total": n * n * per, "central": 0, "largest_edge": s * s * per, "parameters": 0}
 
 
-ARMS = {"A1": A1Adapter, "A2": A2Adapter, "A3": A3Adapter, "A4a": A4Adapter, "A4b": A4bAdapter, "A5": A5Adapter,
+ARMS = {"A1": A1Adapter, "A2": A2Adapter, "A3": A3Adapter, "A4a": A4Adapter, "A4b": A4bAdapter,
+        "A4ga": A4gAdapter, "A4gb": A4gbAdapter, "A5": A5Adapter,
         "A6": A6Adapter, "R": ReferenceAdapter}
 
 
@@ -837,3 +879,71 @@ def reevaluate(record: dict, state_dir: str, jobs: int = 1, reason: str = "") ->
                           "reason": reason or "models evaluated with unit scales before #82; re-evaluated with the "
                                               "record's fitted scales (#84); networks, curves, trials unchanged"}
     return out
+
+
+# ---------- arms evaluated from another arm's trained models (#100) ----------
+
+DERIVED_FROM = {"A4a": "A2", "A4b": "A2", "A4ga": "A3", "A4gb": "A3"}
+
+
+def derive(arm_name: str, base_record: dict, base_state_dir: str, state_dir: str | None = None,
+           out_path: str | None = None, jobs: int = 1) -> dict:
+    """The record of `arm_name` (A4a, A4b, A4ga or A4gb) evaluated from the base arm's saved models (A2's for A4,
+    A3's for A4g), with nothing trained again (#96, #100). Before a model is used, it must reproduce its base
+    record: evaluated as the base arm, its horizon-1 test error must equal the record's bit for bit, or the
+    derivation stops. The SHA-256 of each model file is stored with the record. `state_dir` (not the base's) keeps
+    each finished seed, so a stopped derivation continues."""
+    import hashlib
+    import pickle
+    base = DERIVED_FROM.get(arm_name)
+    if base is None:
+        raise ValueError(f"{arm_name} is not evaluated from another arm's models")
+    if base_record["arm"] != base:
+        raise ValueError(f"{arm_name} needs {base}'s run record, not {base_record['arm']}'s")
+    t0 = time.time()
+    kind, cfg = base_record["field"], CONFIGS[base_record["config"]["name"]]
+    if json.loads(json.dumps(asdict(cfg))) != json.loads(json.dumps(base_record["config"])):
+        raise ValueError("the base record's configuration differs from this code's")
+    ad, base_ad = ARMS[arm_name](kind, cfg), ARMS[base](kind, cfg)
+    if hasattr(ad, "limit_source"):
+        ad.limit_source = base_record.get("arm_details", {}).get("global_limit")
+    store = _Store(state_dir, arm_name, kind, cfg)
+    seeds = [s["seed"] for s in base_record["seeds"]]
+
+    def one(i):
+        k = seeds[i]
+        blob = (Path(base_state_dir) / f"model-seed{k}.pkl").read_bytes()
+        model = pickle.loads(blob)
+        base_ad.apply_scales(model, base_record["scales"])
+        again = _evaluate_all(base_ad, model, kind, cfg, "test", cfg.test, (1,))["1"]
+        if again != base_record["seeds"][i]["errors"]["1"]:
+            raise ValueError(f"model-seed{k}.pkl does not reproduce {base}'s record (horizon 1: {again!r} != "
+                             f"{base_record['seeds'][i]['errors']['1']!r})")
+        ad.shares = []
+        errors = _evaluate_all(ad, model, kind, cfg, "test", cfg.test, cfg.horizons)
+        return {"seed": k, "model_sha256": hashlib.sha256(blob).hexdigest(), "errors": errors,
+                "first_horizon_over_epsilon": harness.first_horizon_over({int(h): v for h, v in errors.items()}),
+                "counts": ad.counts(model), "arm_details": ad.extra()}
+
+    done = store.many([f"derived-seed-{k}" for k in seeds], one, jobs)
+    details, counts = done[-1]["arm_details"], done[-1]["counts"]
+    for s_ in done:
+        s_.pop("arm_details", None)
+        s_.pop("counts", None)
+    record = {"arm": arm_name, "field": kind, "config": base_record["config"], "machine": machine(),
+              "error_label": base_record["error_label"], "sample_seed": base_record["sample_seed"],
+              "status": "not a result until the design record's validity conditions are checked for this run",
+              "written_by": "stokes run driver (AI assistant, Claude Code)",
+              "derived_from": {"arm": base, "stokes_commit": base_record["machine"]["stokes_commit"],
+                               "rule": "evaluation only: the base arm's trained models, unchanged; each reproduces "
+                                       "its base record's horizon-1 test error bit for bit before use (#100)"},
+              "training_sample": base_record["training_sample"], "scales": base_record["scales"],
+              "trials": [], "trial_step": f"not trained: {base}'s trials and chosen trial (see derived_from)",
+              "chosen_trial": base_record["chosen_trial"], "seeds": done,
+              "summary": {h: harness.summary([s["errors"][h] for s in done]) for h in done[0]["errors"]},
+              "counts": counts, "arm_details": details,
+              "wall_clock_seconds_for_reference_only": time.time() - t0}
+    if out_path:
+        with open(out_path, "w") as f:
+            json.dump(record, f, indent=1)
+    return record

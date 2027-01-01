@@ -32,7 +32,20 @@ def main() -> int:
     p.add_argument("--jobs", type=int, default=1, help="processes training trials (then seeds) at once (fork; used on Linux)")
     p.add_argument("--progress", action="store_true", help="print a line at each checkpoint")
     p.add_argument("--a1-record", help="A1's run record of the same field and configuration (needed by A3)")
+    p.add_argument("--base-record", help="evaluate --arm (A4a, A4b, A4ga, A4gb) from this base run record's saved "
+                                         "models instead of training (#100)")
+    p.add_argument("--base-state-dir", help="the base run's state directory, holding its model-seed*.pkl files")
     a = p.parse_args()
+    if a.base_record:
+        import json
+        if not a.base_state_dir:
+            p.error("--base-record needs --base-state-dir")
+        with open(a.base_record) as f:
+            base = json.load(f)
+        rec = protocol.derive(a.arm, base, a.base_state_dir, state_dir=a.state_dir, out_path=a.out, jobs=a.jobs)
+        print(f"{rec['arm']} {rec['field']} ({a.config}): evaluated from {base['arm']}'s {len(rec['seeds'])} "
+              f"models, record written to {a.out}")
+        return 0
     a1 = None
     if a.a1_record:
         import json

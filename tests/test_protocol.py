@@ -79,7 +79,7 @@ class MoreArmsTests(unittest.TestCase):
         self.assertEqual(rec["trials"], [])
         self.assertIn("skipped", rec["trial_step"])
         self.assertEqual(rec["counts"]["parameters"], 0)
-        self.assertEqual(sorted(protocol.ARMS), ["A1", "A2", "A3", "A4a", "A4b", "A5", "A6", "R"])
+        self.assertEqual(sorted(protocol.ARMS), ["A1", "A2", "A3", "A4a", "A4b", "A4ga", "A4gb", "A5", "A6", "R"])
 
 
 class A4Tests(unittest.TestCase):
