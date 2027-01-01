@@ -1,1 +1,5 @@
 started 2027-01-01T11:21:49Z from c190458 (main, --jobs 2), again from the start: the first full A3 heat run (started 2026-12-26 00:39 UTC, finished 2026-12-27) was lost with its container before it was pushed; A1 record results/a1-heat-full/record.json
+checkpoint state/a3-heat/trial-wNone-1.ckpt epoch 6
+checkpoint state/a3-heat/trial-wNone-0.ckpt epoch 6
+checkpoint state/a3-heat/trial-wNone-1.ckpt epoch 12
+checkpoint state/a3-heat/trial-wNone-0.ckpt epoch 12
