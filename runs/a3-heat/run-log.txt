@@ -451,3 +451,15 @@ checkpoint state/a3-heat/seed-3.ckpt epoch 162
 checkpoint state/a3-heat/seed-2.ckpt epoch 162
 checkpoint state/a3-heat/seed-3.ckpt epoch 168
 checkpoint state/a3-heat/seed-2.ckpt epoch 168
+checkpoint state/a3-heat/seed-2.ckpt epoch 173
+checkpoint state/a3-heat/seed-3.ckpt epoch 173
+checkpoint state/a3-heat/seed-2.ckpt epoch 179
+checkpoint state/a3-heat/seed-3.ckpt epoch 179
+checkpoint state/a3-heat/seed-3.ckpt epoch 184
+checkpoint state/a3-heat/seed-2.ckpt epoch 185
+checkpoint state/a3-heat/seed-3.ckpt epoch 189
+checkpoint state/a3-heat/seed-2.ckpt epoch 191
+checkpoint state/a3-heat/seed-3.ckpt epoch 195
+checkpoint state/a3-heat/seed-2.ckpt epoch 197
+checkpoint state/a3-heat/seed-2.ckpt epoch 200
+checkpoint state/a3-heat/seed-3.ckpt epoch 200
