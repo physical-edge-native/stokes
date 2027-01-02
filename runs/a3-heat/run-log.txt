@@ -349,3 +349,16 @@ checkpoint state/a3-heat/seed-1.ckpt epoch 81
 checkpoint state/a3-heat/seed-0.ckpt epoch 83
 checkpoint state/a3-heat/seed-1.ckpt epoch 87
 checkpoint state/a3-heat/seed-0.ckpt epoch 89
+restart 2027-01-02T03:23:24Z from c190458 (background time limit reached; resuming from checkpoints)
+checkpoint state/a3-heat/seed-1.ckpt epoch 92
+checkpoint state/a3-heat/seed-0.ckpt epoch 94
+checkpoint state/a3-heat/seed-0.ckpt epoch 99
+checkpoint state/a3-heat/seed-1.ckpt epoch 97
+checkpoint state/a3-heat/seed-0.ckpt epoch 104
+checkpoint state/a3-heat/seed-1.ckpt epoch 102
+checkpoint state/a3-heat/seed-0.ckpt epoch 109
+checkpoint state/a3-heat/seed-1.ckpt epoch 107
+checkpoint state/a3-heat/seed-0.ckpt epoch 114
+checkpoint state/a3-heat/seed-1.ckpt epoch 112
+checkpoint state/a3-heat/seed-0.ckpt epoch 119
+checkpoint state/a3-heat/seed-1.ckpt epoch 117
