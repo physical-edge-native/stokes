@@ -3,7 +3,7 @@
 Date: 2026-12-11 (aligned with gal's shared definitions on 2026-12-12, and with gal's merged record on 2026-12-14). Issue: [#15](https://github.com/physical-edge-native/stokes/issues/15). Written by an AI assistant
 (Claude Code) in a scheduled run. **Status: design record; measures, thresholds and pass conditions fixed by the coordinator on
 2026-12-14** (issue #29, under pena-meta `decisions/2026-12-13-coordinator-decides-except-spending.md`), before any
-measurement. None of them is changed after results are seen; a later change needs its own decision and a re-run of
+measurement (one later change, written before its runs: section 1a, 2027-01-01). None of them is changed after results are seen; a later change needs its own decision and a re-run of
 everything it affects.
 
 Sources of the decisions: pena-meta
@@ -49,6 +49,11 @@ section 6 (at least five seeds, per-seed ranges not overlapping).
     at most that share for waves keep `e_num(64) ≤ ε` when solved classically.
     - *Refuted if* fewer than 50 % of heat regions keep `e_num(64) ≤ ε`, or the share for waves is larger than for
       heat.
+  - *H2c* (added on 2027-01-01, #96, section 1a): at `k = 64`, A4g's error does not differ from A3's, under each of
+    A4's two rules for the classical regions. The share of classical regions is reported next to it.
+    - *Refuted if*, under either rule, A4g's error at `k = 64` is larger than A3's (they differ).
+    - Reported beside it, with no pass condition: A4g against A4 under the same rule (what the global model changes
+      when some regions are classical).
 - **G2 (dyne's research question, pena-meta `decisions/2026-12-18-dyne-structure-and-placement-goals.md`, section 2).**
   On small computers spread through a space, do models that exchange values only with their physical neighbours fit
   better than a transformer that sees everything? Compared: the graph network (A2, and A3 as its variant with one
@@ -71,6 +76,40 @@ section 6 (at least five seeds, per-seed ranges not overlapping).
 - **GPU use saved by classical solving** (named in the 2026-12-11 decision): estimated from counts (measure G of gal's
   definitions; a bound, never a GPU measurement), as the central-side operations removed when the classically solved
   regions leave the learned model, minus the classical solver's own operations. Reported, no threshold.
+
+## 1a. Change of 2027-01-01: arm A4g, and how A3 and A4g are named
+
+*Written on 2027-01-01, before any A4g run* (#96). Decided by the coordinator on 2027-01-01 (level 1, inside this
+comparison), after pena-meta's decision of the same day defined a Structure-Native Model
+(`decisions/2027-01-01-structure-native-model.md`, pena-meta pull request 84).
+
+- **Reason.** The definition has four conditions:
+  1. each model on one device;
+  2. division by structure;
+  3. exchange with neighbours only;
+  4. exactly one global model.
+
+  It names three compositions: all neural networks; some small models replaced by physics solvers; all physics
+  solvers. A3 was the only arm with a global model, so only the first composition was covered. A4g covers the second.
+  The third (A5 with a global model) is run only on waves, and only if time is left. If it is not run, it is reported
+  as not covered.
+- **Arm.** A4g is A3's trained swarm and global model, unchanged, evaluated with A4's classical regions. The regions
+  are chosen by rule (a) and by rule (b) of measure 4 (A4ga, A4gb), with the same threshold.
+  - A classical region is solved by finite differences and takes no correction: a classical region has no input for
+    one, as in A4.
+  - It still sends its region means to the global model, so the global model receives the same summary from every
+    region.
+  - Nothing is trained again, so the training sample, trials and seeds are A3's.
+- **Hypothesis.** H2c (section 1).
+- **Runs affected.** A4g only. No run already made changes, and nothing already fixed changes for the other arms.
+- **Wording.** A3 and A4g are reported as "small models with a global model (the form of a Structure-Native Model), on
+  simulated devices with fixed neighbours". The reservations below are given beside every result of theirs.
+  - Condition 1: the regions are simulated devices, and their traffic is counted, not sent.
+  - Condition 2: the regions are equal squares, with every device assumed the same.
+  - Condition 3: neighbours are fixed and are never worked out again after a device fails, moves, joins or leaves.
+
+  They are not called Structure-Native Models without that sentence. A2, A4 and A5 have no global model: they are
+  *distributed* models, not Structure-Native ones. A1 and A6 are central. R is the classical reference.
 
 ## 2. Inputs, pinned
 
@@ -107,6 +146,7 @@ sources with Dyne's is a separate issue:
 | A2v swarm, per-region models | G1-P | variant: one model per region, the same total training budget, size reported per device and in total; dropped first if the budget runs short |
 | A3 swarm + small global model | G1-P | A2 plus a small global model that receives a coarse summary of every region and returns a correction |
 | A4 swarm with classical regions | G2-P | A2 with some regions solved by finite differences (no correction); chosen by both rules of research note metric 4 |
+| A4g swarm with classical regions + small global model | G2-P | A3 with the regions chosen by A4's two rules solved by finite differences; A3's global model unchanged. Added on 2027-01-01 (#96, section 1a) |
 | A5 classical + learned correction | G2-P | finite differences on every region plus a small learned correction (#2, coordinator, 2026-12-03) |
 | A6 transformer | G2 | a transformer over **region tokens**: one token per 16² region (64 tokens on 128²), each embedding its region's field(s) and source density; 2 layers of full self-attention, so every token sees the whole field in each layer; a linear map back to the region's points. Region tokens, not point tokens: point tokens would need about 16,384² attention values per layer, outside the CPU protocol (#47). Width by a rule fixed in advance: the smallest of {16, 32, 64, 128} whose best trial (one seed) reaches `e_num(64) ≤ ε`, then 5 seeds (as A1) |
 | C whole-and-split control | G1-P | one message-passing model run on one machine and split over regions (#2, coordinator, 2026-12-08) |
@@ -262,7 +302,7 @@ result is reported, and:
   instead; or as the horizon from which they differ, if they do.
 - **G2-P** is answered at the equal-data and the equal-computation points (measure 6): whether A5 (and A4) differ from
   the all-learned arms in error and in parameters, with the share of classical regions; and the training operations to
-  reach `ε`, alongside.
+  reach `ε`, alongside; and H2c: whether A4g differs from A3 at `k = 64` under each rule, with A4g against A4 beside it.
 - Every configuration and every seed run is reported, strong and weak results alike; results are given as the median
   and the range (lowest to highest seed); each number is marked measured (in simulation), counted, bound or estimate.
 - Validity also needs: counts (measures 2 and 5) reproduced exactly by two methods (V3), repeated runs on one machine
