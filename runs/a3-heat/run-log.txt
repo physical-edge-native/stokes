@@ -431,3 +431,13 @@ checkpoint state/a3-heat/seed-2.ckpt epoch 102
 checkpoint state/a3-heat/seed-3.ckpt epoch 102
 checkpoint state/a3-heat/seed-2.ckpt epoch 108
 checkpoint state/a3-heat/seed-3.ckpt epoch 108
+checkpoint state/a3-heat/seed-3.ckpt epoch 114
+checkpoint state/a3-heat/seed-2.ckpt epoch 114
+checkpoint state/a3-heat/seed-3.ckpt epoch 120
+checkpoint state/a3-heat/seed-2.ckpt epoch 120
+checkpoint state/a3-heat/seed-3.ckpt epoch 126
+checkpoint state/a3-heat/seed-2.ckpt epoch 126
+checkpoint state/a3-heat/seed-3.ckpt epoch 132
+checkpoint state/a3-heat/seed-2.ckpt epoch 132
+checkpoint state/a3-heat/seed-3.ckpt epoch 138
+checkpoint state/a3-heat/seed-2.ckpt epoch 138
